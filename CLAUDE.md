@@ -44,11 +44,11 @@
   5. Revisit the existing pages one at a time, in sidebar order. Thought Dump + saving behaviour: done. To-Dos: done. Projects: done. Calendar: done. Goals: done. People: done. Habits: done. Journal: done. Health: done. Cycle: done. Workouts: done. Recipes: done. Expenses: done. Learning: done. Travel: done. Wishlist: done. Yearly Wrapped (with video): done. Account: done. Step 5 complete.
 - **Process:** stop for Melanie's feedback after each step before starting the next.
 - **App-wide (Dec 2026 update):**
-  - **Capture box:** Home and Thought Dump share one capture box (`captureBox()` / `wireCapture()` in `js/ui.js`): auto-growing text, the voice orb and an icon-only send button. Enter sends, Shift+Enter adds a line.
+  - **Capture box:** Home and Thought Dump share one capture box (`captureBox()` / `wireCapture()` in `js/ui.js`): auto-growing text, a plain Dictate (mic) button and an icon-only send button. Enter sends, Shift+Enter adds a line. The phone's + button opens the same box in a sheet (`openCapture()` in `js/capture.js`).
   - **Filters are dropdowns,** not chip rows, on Recipes, Learning, Wishlist and Travel (`filterSelect()` in `js/ui.js`, listen for `change` on `[data-filter]`).
   - **Even layouts:** card grids use equal-height rows (`grid-auto-rows: 1fr`).
   - **Import from a link** (`js/link-import.js`): paste a YouTube, TikTok, Instagram, Google Maps or web link and "Auto-fill" (or just paste) fills the form; everything stays editable. In demo mode only the link itself, YouTube/TikTok oEmbed and Google Maps names and pins are read; with Supabase the `link-preview` Edge Function also reads page metadata, JSON-LD recipes and places, YouTube descriptions and prices. Instagram mostly gives only the source.
-  - **Voice dictation:** `dictate()` in `js/ui.js` (Web Speech API, keeps listening across pauses).
+  - **Voice is dictation only (Dec 2026):** no orb, no voice overlay, nothing speaks back, nothing is sent automatically. The mic types what she says into the box (`wireDictate()` on top of `dictate()` in `js/ui.js`, Web Speech API, keeps listening across pauses); tap it again (red square while listening) or start typing to stop. Send (or Enter) sends; a capture with dictated words is saved with source `voice`.
 
 ## Sidebar
 Home sits alone at the top. Each section is listed with its tabs and their Lucide icons:
@@ -72,7 +72,7 @@ Notes:
   - Replaces a weekly check-in.
   - Widgets in a row are the same height, also while editing. Outside edit mode the last widget in a row widens to fill empty columns (`fillRows()`, display only).
 - **Thought Dump**: zero-effort capture (text box + voice-to-text). AI sorts each entry into type (project idea, to-do, note, people, learning, wishlist, travel e.g. "I want to go to London"), adds tags, extracts due dates, links related entries. Views: **brain map** drawn as an actual brain made of glowing nerves on a dark navy panel (inspired by a neural-network brain image): each section is a glowing hub in a brain region (Projects frontal, To-Dos top, Notes parietal, Learning, People temporal, Wishlist occipital, Travel cerebellum), each thought is a spark wired to its hub by a nerve, dashed white curves are AI-found links, and tapping a spark shows a frosted tooltip), Inbox to review/accept/edit AI labels, List, Timeline, search.
-  - The capture box is the shared one (same as Home), with voice and an icon-only send button.
+  - The capture box is the shared one (same as Home), with the Dictate button and an icon-only send button.
   - Inbox holds only the unsure items; a "Recently filed" side column (last 2 weeks) shows where sure ones went, with "Back to Inbox".
   - Type icons are Lucide (`typeIcon()` in `js/pages/a-lib.js`), not emoji.
   - Figma: 02 Thought Dump (brain map), 02b Thought Dump · Inbox.
@@ -114,7 +114,7 @@ Notes:
   - Autosaves about a second after you stop typing or change mood, energy, tags or photos; leaving the page mid-edit saves too. "Save entry" saves now and refreshes the page. Saves run one at a time, so the day never gets two entries.
   - Photos: Upload from the device (downscaled to 1200px and kept in Storage, see Photos and files) or paste an image link.
   - "Across Mel OS" chips (Lucide icons) link to to-dos done, habits, workouts, events, thoughts captured, spend, steps and sleep for that day.
-  - **Voice journaling:** "Talk" dictates into the entry (appended after a blank line). "Clean up" shows Raw vs Cleaned and lets her keep either (with Undo). Clean-up runs on the device by default (`cleanTranscript()` in `js/clean-text.js`: drops um/uh/like/you know, repeats, fixes capitals and full stops). "Use AI" (Supabase only, off by default, setting `journal_ai_clean`) sends that text to Google Gemini through the `journal-clean` Edge Function.
+  - **Voice journaling:** "Dictate" types into the entry (appended after a blank line). "Clean up" shows Raw vs Cleaned and lets her keep either (with Undo). Clean-up runs on the device by default (`cleanTranscript()` in `js/clean-text.js`: drops um/uh/like/you know, repeats, fixes capitals and full stops). "Use AI" (Supabase only, off by default, setting `journal_ai_clean`) sends that text to Google Gemini through the `journal-clean` Edge Function.
   - Year in Pixels is a small card in the side column under "Last 30 days". Past entries no longer show cycle phase or tags.
   - Delete has Undo, which also restores the People notes.
   - Code: `js/pages/journal.js`, moods, stickers and weather in `js/pages/b-mood.js`, `css/b.css`. Figma: 06 Journal, 06b Journal · Revisit, 06 Journal · v3.
@@ -252,7 +252,7 @@ Notes:
   - Palette: Ink #1C1C22, Ink 2 #4A4A52, Muted #8E8D93, Periwinkle (data/lines) #8E9BDB, Rose #EFC0D2, Apricot #F3D2AE, Sage #B5DDCF, Sky #A8CBEE. Data ramp #EEEDF0 → #7482CC.
   - Buttons: primary CTA = black pill #16161A with white text; active chip = solid white raised (inner highlight + warm shadow); inactive = ivory #ECE9E3.
   - Holographic gradients (lavender → sky → peach → pale gold) for photo placeholders, done chips and icon tiles.
-  - Orbs: "Orb / Voice" = the speaking/listening orb (frosted milky sphere, soft periwinkle/lilac/pink swirls, thick white rim, halo), used for voice capture only (Home voice button, 12a, 12c). Resize instances with rescale so blurs scale. "Orb / Pearl, Rose, Sky" = iridescent pearls for the mobile + button and moods only (not background decoration).
+  - Orbs: "Orb / Voice" = the speaking/listening orb (frosted milky sphere, soft periwinkle/lilac/pink swirls, thick white rim, halo), used for voice capture in the Figma frames (12a, 12c). The app no longer uses it: voice is a plain Dictate mic (Dec 2026). Resize instances with rescale so blurs scale. "Orb / Pearl, Rose, Sky" = iridescent pearls for the mobile + button and moods only (not background decoration).
   - Components: "Sidebar / Glass". Mobile tab bar uses SVG line icons (unicode glyphs don't render reliably).
 - Next: Apple Calendar colour screenshot → swap into hi-fi.
 
