@@ -365,7 +365,7 @@ export default {
       <div class="c-quick">
         <span class="c-spark">${lucide('sparkles', 14)}</span>
         <input data-quick placeholder="Quick add: “28 paint night evana cafe rbc”" autocomplete="off" aria-label="Quick add expense">
-        <kbd class="tiny muted">Enter</kbd>
+        <button type="button" class="cap-send" data-act="quicksave" aria-label="Add expense">${lucide('arrow-up', 18)}</button>
       </div>
       <div class="c-preview" data-preview></div>
       <div class="c-views">${seg(VIEWS, view, 'view')}</div>
@@ -373,9 +373,11 @@ export default {
     </div>`);
 
     const qi = el.querySelector('[data-quick]'); const pv = el.querySelector('[data-preview]');
+    const qsend = el.querySelector('[data-act="quicksave"]');
     let parsed = null;
     const paint = () => {
       const v = qi.value.trim(); parsed = v ? parseQuick(v, data) : null;
+      qsend.classList.toggle('ready', !!(parsed && parsed.amount != null && parsed.name)); // black once it can be saved
       if (!parsed) { pv.innerHTML = ''; return; }
       const p = parsed;
       pv.innerHTML = String(html`<div class="row wrap">
@@ -389,14 +391,14 @@ export default {
         <button class="btn btn-sm btn-ghost" data-act="quickedit">Edit details</button></div>`);
     };
     qi.addEventListener('input', paint);
-    qi.addEventListener('keydown', async (e) => {
-      if (e.key !== 'Enter') return; e.preventDefault();
-      if (!parsed || parsed.amount == null || !parsed.name) { toast('Add an amount and a name, e.g. “28 paint night”'); return; }
+    async function quickSave() {
+      if (!parsed || parsed.amount == null || !parsed.name) { toast('Add an amount and a name, e.g. “28 paint night”'); qi.focus(); return; }
       const row = { date: parsed.date, name: parsed.name, location: parsed.location || null, category: parsed.category, amount: parsed.amount, card: parsed.card || null, notes: null, tax_deductible: false };
-      qi.value = ''; pv.innerHTML = '';
+      qi.value = ''; paint();
       const added = await db.insert('expenses', row);
       undoToast(`Added ${row.name} · ${money(row.amount)}`, () => db.remove('expenses', added.id));
-    });
+    }
+    qi.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); quickSave(); } });
 
     // Search all expenses (any month): shows matches above this month's table.
     const results = el.querySelector('[data-results]');
@@ -446,6 +448,7 @@ export default {
       if (a === 'new') return expenseModal(db, null, data);
       if (a === 'import') return importModal(db, ex);
       if (a === 'addrow') return addRow();
+      if (a === 'quicksave') return quickSave();
       if (a === 'quickedit' && parsed) return expenseModal(db, { ...parsed, id: null }, data);
       if (a === 'edit') { e.stopPropagation(); const x = ex.find((r) => r.id === id); if (x) expenseModal(db, x, data); return; }
       if (a === 'receipt') { e.stopPropagation(); const x = ex.find((r) => r.id === id); if (x) receiptModal(db, x); return; }
