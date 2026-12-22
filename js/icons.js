@@ -1,6 +1,7 @@
 // Lucide icons (lucide-static v0.469.0, ISC licence, https://lucide.dev). Inlined so the PWA works offline.
 // To add one: copy the inner markup of icons/<name>.svg from the lucide-static package.
 export const LUCIDE = {
+  'arrow-up': '<path d="m5 12 7-7 7 7" /> <path d="M12 19V5" />',
   'cloud-sun': '<path d="M12 2v2" /> <path d="m4.93 4.93 1.41 1.41" /> <path d="M20 12h2" /> <path d="m19.07 4.93-1.41 1.41" /> <path d="M15.947 12.65a4 4 0 0 0-5.925-4.128" /> <path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z" />',
   'cloud': '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />',
   'cloudy': '<path d="M17.5 21H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /> <path d="M22 10a3 3 0 0 0-3-3h-2.207a5.502 5.502 0 0 0-10.702.5" />',
