@@ -202,11 +202,11 @@ export default {
             <span class="jr-weather" data-weather>${weatherHtml()}</span>
           </div>
           <div class="jr-voice">
-            <button type="button" class="btn btn-sm jr-talk" data-act="talk" aria-pressed="false">${lucide('mic', 14)}<span>Talk</span></button>
+            <button type="button" class="btn btn-sm jr-talk" data-act="talk" aria-pressed="false">${lucide('mic', 14)}<span>Dictate</span></button>
             <button type="button" class="btn btn-sm" data-act="clean">${lucide('wand-sparkles', 14)}<span>Clean up</span></button>
-            <span class="tiny muted" data-voicestatus>Talk instead of typing. Clean up removes “um”, “like” and repeats.</span>
+            <span class="tiny muted" data-voicestatus>Dictate instead of typing. Clean up removes “um”, “like” and repeats.</span>
           </div>
-          <textarea class="textarea jr-text" data-text placeholder="What happened, what you felt, what you want to remember… or tap Talk">${draft.text}</textarea>
+          <textarea class="textarea jr-text" data-text placeholder="What happened, what you felt, what you want to remember… or tap Dictate">${draft.text}</textarea>
           <div class="jr-clean" data-clean hidden></div>
           <div class="jr-mentions small muted" data-mentions>${mentions.length ? html`Will add a note to ${mentions.map((m, i) => html`${i ? ', ' : ''}<a href="#/people/${m.person.id}">${m.person.name}</a>`)}` : ''}</div>
           <div class="stack" style="gap:8px">
@@ -330,7 +330,7 @@ export default {
       talking = on_;
       const b = $('[data-act="talk"]'); if (!b) return;
       b.classList.toggle('on', on_); b.setAttribute('aria-pressed', on_);
-      b.innerHTML = String(html`${lucide(on_ ? 'square' : 'mic', 14)}<span>${on_ ? 'Stop' : 'Talk'}</span>`);
+      b.innerHTML = String(html`${lucide(on_ ? 'square' : 'mic', 14)}<span>${on_ ? 'Stop' : 'Dictate'}</span>`);
     };
     const voice = dictate({
       onText: (full, interim) => {
@@ -343,11 +343,11 @@ export default {
       },
       onState: (on_) => {
         setTalk(on_);
-        if (on_) vstat('Listening… talk naturally, tap Stop when you’re done.');
+        if (on_) vstat('Listening… tap Stop when you’re done.');
         else if (spoken && spoken.end > spoken.start) { ta.value = d0.text; vstat('Transcribed and saved. Tap Clean up to tidy it, or keep it as is.'); }
-        else vstat('Didn’t catch anything. Tap Talk to try again.');
+        else vstat('Didn’t catch anything. Tap Dictate to try again.');
       },
-      onError: (err) => { setTalk(false); vstat(err === 'unsupported' ? 'Voice typing isn’t supported in this browser. Try Safari or Chrome, or your keyboard’s mic.' : err === 'not-allowed' ? 'Microphone blocked. Allow it in your browser settings.' : 'Voice stopped. Tap Talk to carry on.'); },
+      onError: (err) => { setTalk(false); vstat(err === 'unsupported' ? 'Dictation isn’t supported in this browser. Try Safari or Chrome, or your keyboard’s mic.' : err === 'not-allowed' ? 'Microphone blocked. Allow it in your browser settings.' : 'Dictation stopped. Tap Dictate to carry on.'); },
     });
     function toggleTalk() {
       if (talking) { voice.stop(); return; }
