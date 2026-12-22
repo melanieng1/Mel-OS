@@ -26,8 +26,6 @@
 .a-toolbar { margin: 4px 0 16px; flex-wrap: wrap; gap: 12px; }
 .chip.a-mini { padding: 3px 10px; font-size: 11px; }
 .a-modal-grid { gap: 12px; }
-.a-voicebtn { border: 0; background: transparent; padding: 0; cursor: pointer; display: inline-grid; place-items: center; border-radius: 50%; transition: transform .2s ease; }
-.a-voicebtn:hover { transform: scale(1.06); }
 .a-strike { text-decoration: line-through; color: var(--muted); }
 .a-bday-soon { color: #C76B92; font-weight: 500; }
 .a-proj-ic { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; font-size: 17px; border: 1px solid #fff; box-shadow: var(--shadow-raised); flex: none; }
