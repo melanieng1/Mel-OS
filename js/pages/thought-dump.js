@@ -195,7 +195,7 @@ export default {
       cleanBrain = S.view === 'brain' ? wireBrain(el, live, { onOpen: (id) => { const t = all.find((x) => x.id === id); if (t) openThought(db, t, people); } }) : null;
     };
 
-    wireCapture(el.querySelector('[data-capture]'), async (text) => { S.draft = ''; announceCapture(await captureThought(text, 'text')); }, { onInput: (v) => { S.draft = v; } });
+    wireCapture(el.querySelector('[data-capture]'), async (text, source) => { S.draft = ''; announceCapture(await captureThought(text, source)); }, { onInput: (v) => { S.draft = v; } });
 
     const search = el.querySelector('[data-search]');
     let st;
