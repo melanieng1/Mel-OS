@@ -1,0 +1,29 @@
+# Supabase CLI config for Mel OS. Only the parts Mel OS needs; everything else uses CLI defaults.
+project_id = "melos"
+
+# JWT checking for Edge Functions.
+# Every function checks who is calling inside its own code:
+#   ai-sort, link-preview      → signed-in user's JWT (supabase.auth.getUser)
+#   caldav-sync                → signed-in owner's JWT, or x-melos-token = SYNC_TOKEN (GitHub Actions)
+#   capture, health-ingest     → x-melos-token = CAPTURE_TOKEN / HEALTH_TOKEN (iOS Shortcuts)
+#   trip-share                 → public on purpose; only returns trips with sharing turned on
+# The gateway check is turned off because Shortcuts / cron can't send a user JWT, and because it
+# does not work with Supabase's newer (asymmetric) JWT signing keys. Do not remove the in-code checks.
+
+[functions.ai-sort]
+verify_jwt = false
+
+[functions.link-preview]
+verify_jwt = false
+
+[functions.caldav-sync]
+verify_jwt = false
+
+[functions.capture]
+verify_jwt = false
+
+[functions.health-ingest]
+verify_jwt = false
+
+[functions.trip-share]
+verify_jwt = false

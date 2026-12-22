@@ -1,0 +1,318 @@
+// Habits — per-year habits, today checklist, water drops, GitHub-style heatmaps, streak stats.
+import { html, render, on, pageHead, card, seg, modal, field, input, select, toast, today, addDays, iso, fmtDate, raw, lucide, icon } from '../ui.js';
+import { habitIcon, habitIconName, HABIT_ICONS, iconPicker, goalIcon } from './a-lib.js';
+import { indexLogs, healthIndex, habitStatus, habitYear, yearHeat, heatLegend, yearSwitch, fmtClock, pct } from './c-util.js';
+
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const shortD = (d) => `${MON[+d.slice(5, 7) - 1]} ${+d.slice(8, 10)}`; // fast (toLocaleDateString is slow × 3000 cells)
+const TYPES = [['yesno', 'Yes / no'], ['count', 'Count + target'], ['time', 'Time target']];
+const AUTO = [['', 'Manual only'], ['health_bedtime', 'Apple Health · bedtime'], ['health_wake', 'Apple Health · wake time']];
+const DROP = 'M12 2.5c-.3 0-.5.1-.7.4C9.6 5.3 5 11 5 14.6 5 18.7 8.1 21.5 12 21.5s7-2.8 7-6.9C19 11 14.4 5.3 12.7 2.9c-.2-.3-.4-.4-.7-.4z';
+
+const describe = (h) => h.type === 'count' ? `${h.target || 1} ${h.unit || ''} a day`
+  : h.type === 'time' ? `${h.compare === 'after' ? 'After' : 'Before'} ${fmtClock(h.time_target)}${h.auto_source ? ' · auto from Health' : ''}`
+  : 'Daily · yes / no';
+
+async function setLog(db, h, date, patch) {
+  const ex = await db.find('habit_logs', { habit_id: h.id, date });
+  return ex ? db.update('habit_logs', ex.id, patch) : db.insert('habit_logs', { habit_id: h.id, date, ...patch });
+}
+const toggle = (db, h, date, cur) => setLog(db, h, date, { done: !cur, value: cur ? 0 : 1 });
+const setCount = (db, h, date, v) => { v = Math.max(0, Math.min(99, v)); return setLog(db, h, date, { value: v, done: v >= (h.target || 1) }); };
+
+const chk = (onn, id, date) => html`<button type="button" class="check ${onn ? 'on' : ''}" data-act="toggle" data-id="${id}" data-date="${date}" aria-label="Toggle"></button>`;
+
+/** One habit row with the right control for its type (used by Today + day modal). */
+function habitRow(h, s, date, streak, tile = false) {
+  let ctrl, sub;
+  if (h.type === 'count') {
+    sub = html`<span class="num">${s.value || 0}</span> / ${h.target || 1} ${h.unit || ''}`;
+    ctrl = html`<div class="c-stepper"><button type="button" class="btn btn-sm icon-btn" data-act="dec" data-id="${h.id}" data-date="${date}" aria-label="Less">−</button>
+      <button type="button" class="btn btn-sm icon-btn" data-act="inc" data-id="${h.id}" data-date="${date}" aria-label="More">+</button></div>`;
+  } else if (h.type === 'time') {
+    const label = h.auto_source === 'health_wake' ? 'Up at' : h.auto_source === 'health_bedtime' ? 'Asleep at' : 'Logged';
+    sub = s.auto ? html`${label} ${fmtClock(s.value)} <span class="tag c-auto">from Health</span>`
+      : s.log ? html`${s.done ? 'Marked done' : 'Marked missed'}` : html`Target ${h.compare === 'after' ? 'after' : 'before'} ${fmtClock(h.time_target)}`;
+    ctrl = chk(s.done, h.id, date);
+  } else {
+    const fire = (t) => html`<span class="c-streak">${lucide('flame', 12)} ${t}</span>`;
+    sub = date !== today() ? html`${s.done ? 'Done' : 'Not done'}` : s.done ? (streak ? fire(`${streak} day streak`) : html`Done today`) : (streak ? fire(`${streak} day streak · not yet today`) : html`Not yet today`);
+    ctrl = chk(s.done, h.id, date);
+  }
+  const tap = tile && h.type !== 'count';
+  return html`<div class="c-hrow ${s.done ? 'done' : ''} ${tile ? 'c-tile' : ''}" ${tap ? raw(`data-act="toggle" data-id="${h.id}" data-date="${date}" role="button" tabindex="0" aria-pressed="${!!s.done}" aria-label="${h.name}"`) : ''}>
+    <span class="c-emoji ${s.done ? 'holo' : ''}">${habitIcon(h, 16)}</span>
+    <div class="grow"><div class="c-hname">${h.name}</div><div class="small muted">${sub}</div></div>${ctrl}</div>`;
+}
+
+function waterTracker(h, s, date) {
+  const n = Math.max(1, Math.min(12, h.target || 8)); const v = s.value || 0;
+  return html`<div class="c-water">
+    <div class="spread"><span class="caps c-water-name">${habitIcon(h, 13)} ${h.name}</span><span class="small muted num">${v} / ${n} ${h.unit || 'cups'}</span></div>
+    <div class="c-drops">${Array.from({ length: n }, (_, i) => html`<button class="c-drop ${i < v ? 'on' : ''}" data-act="drop" data-id="${h.id}" data-date="${date}" data-value="${i + 1}" aria-label="${i + 1} ${h.unit || 'cups'}">
+      <svg viewBox="0 0 24 24"><path d="${DROP}"/></svg></button>`)}</div></div>`;
+}
+
+const weekCircles = (st) => {
+  const out = [];
+  for (let i = 6; i >= 0; i--) {
+    const dt = addDays(new Date(), -i); const d = iso(dt);
+    const l = st.days.get(d) || 0;
+    out.push(html`<div class="c-wk"><span class="c-wc ${l === 4 ? 'on' : l > 0 ? 'part' : ''} ${i === 0 ? 'today' : ''}" data-act="day" data-date="${d}" title="${d}"></span><span class="tiny muted">${'SMTWTFS'[dt.getDay()]}</span></div>`);
+  }
+  return html`<div class="c-week">${out}</div>`;
+};
+
+function habitModal(db, h, year) {
+  const isNew = !h?.id;
+  h = h || { type: 'yesno', year, icon: 'flame', target: 8, unit: 'cups', time_target: '23:00', compare: 'before' };
+  const body = html`
+    ${field('Name', input('name', h.name, 'text', 'required placeholder="e.g. Read 20 min"'))}
+    ${field('Icon', iconPicker('icon', habitIconName(h), HABIT_ICONS))}
+    ${field('Type', select('type', TYPES, h.type))}
+    <div class="c-form2" data-type="count">${field('Daily target', input('target', h.target ?? 8, 'number', 'min="1" step="1"'))}${field('Unit', input('unit', h.unit ?? 'cups'))}</div>
+    <div class="stack" data-type="time">
+      <div class="c-form2">${field('Time target', input('time_target', h.time_target || '23:00', 'time'))}${field('Done when', select('compare', [['before', 'Before the target'], ['after', 'After the target']], h.compare || 'before'))}</div>
+      ${field('Auto-fill from', select('auto_source', AUTO, h.auto_source || ''))}
+      <p class="tiny muted">Auto habits are checked off from your Apple Health sleep data. You can still override any day by hand.</p>
+    </div>
+    ${field('Year', input('year', h.year ?? year, 'number', 'min="2000" max="2100"'))}`;
+  const m = modal({
+    title: isNew ? 'New habit' : 'Edit habit', body, submitLabel: isNew ? 'Add habit' : 'Save',
+    onSubmit: async (f) => {
+      const row = { name: f.name, icon: f.icon || 'flame', type: f.type, year: f.year || year,
+        target: f.type === 'count' ? f.target || 1 : null, unit: f.type === 'count' ? f.unit : null,
+        time_target: f.type === 'time' ? f.time_target : null, compare: f.type === 'time' ? f.compare : null,
+        auto_source: f.type === 'time' ? f.auto_source : null };
+      if (isNew) { const all = await db.list('habits', { where: { year: row.year } }); await db.insert('habits', { ...row, sort: all.length, archived: false, cadence: 'daily' }); toast(`Added “${row.name}”`); }
+      else { await db.update('habits', h.id, row); toast('Habit saved'); }
+    },
+    danger: isNew ? null : { label: h.archived ? 'Unarchive' : 'Archive', onClick: async () => { await db.update('habits', h.id, { archived: !h.archived }); toast(h.archived ? 'Habit restored' : 'Habit archived'); } },
+  });
+  const sel = m.el.querySelector('[name=type]');
+  const sync = () => m.el.querySelectorAll('[data-type]').forEach((d) => d.classList.toggle('hidden', d.dataset.type !== sel.value));
+  sel.addEventListener('change', sync); sync();
+  if (isNew) { // the icon follows the name until you pick one yourself
+    let picked = false;
+    m.el.querySelectorAll('[name=icon]').forEach((r) => r.addEventListener('change', () => { picked = true; }));
+    m.el.querySelector('[name=name]').addEventListener('input', (e) => {
+      if (picked) return;
+      const r = m.el.querySelector(`[name=icon][value="${habitIconName({ name: e.target.value })}"]`); if (r) r.checked = true;
+    });
+  }
+}
+
+/** Modal with every habit's status on one date; editable. */
+async function dayModal(db, date, habits) {
+  const m = modal({ title: fmtDate(date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), body: html`<div class="stack" data-daybody></div>` });
+  const box = m.el.querySelector('[data-daybody]');
+  const closeBtn = m.el.querySelector('.actions [data-x]'); if (closeBtn) closeBtn.textContent = 'Close';
+  const paint = async () => {
+    const [logs, hd] = await Promise.all([db.list('habit_logs', { where: { date } }), db.find('health_daily', { date })]);
+    const idx = indexLogs(logs); const hidx = new Map(hd ? [[date, hd]] : []);
+    const st = habits.map((h) => [h, habitStatus(h, date, idx, hidx)]);
+    const n = st.filter(([, s]) => s.done).length;
+    box.innerHTML = String(html`<div class="spread"><span class="small muted">${n} of ${habits.length} habits done</span>
+      ${hd ? html`<span class="tag c-sleeptag" title="Sleep from Apple Health">${lucide('bed', 12)} ${fmtClock(hd.bedtime)} → ${fmtClock(hd.wake_time)}</span>` : ''}</div>
+      <div class="c-today">${st.map(([h, s]) => habitRow(h, s, date))}</div>`);
+  };
+  on(box, 'click', '[data-act]', async (e, b) => {
+    const h = habits.find((x) => x.id === b.dataset.id); if (!h) return;
+    const s = habitStatus(h, date, indexLogs(await db.list('habit_logs', { where: { date, habit_id: h.id } })), new Map());
+    if (b.dataset.act === 'toggle') {
+      let cur = s.done;
+      if (!s.log && h.type === 'time') { const hd = await db.find('health_daily', { date }); cur = habitStatus(h, date, indexLogs([]), new Map(hd ? [[date, hd]] : [])).done; }
+      await toggle(db, h, date, cur);
+    }
+    if (b.dataset.act === 'inc') await setCount(db, h, date, (s.value || 0) + 1);
+    if (b.dataset.act === 'dec') await setCount(db, h, date, (s.value || 0) - 1);
+    paint();
+  });
+  paint();
+}
+
+export default {
+  title: 'Habits',
+  async render(el, ctx) {
+    const { db } = ctx;
+    const cy = new Date().getFullYear();
+    const year = Number(ctx.query.get('year')) || cy;
+    const [allHabits, logs, health, goals] = await Promise.all([db.list('habits', { order: 'sort' }), db.list('habit_logs'), db.list('health_daily'), db.list('goals')]);
+    const goalsFor = (h) => goals.filter((g) => (g.linked_habit_ids || []).includes(h.id));
+    const habits = allHabits.filter((h) => h.year === year && !h.archived);
+    const archived = allHabits.filter((h) => h.year === year && h.archived);
+    const idx = indexLogs(logs); const hidx = healthIndex(health);
+    const stats = new Map(habits.map((h) => [h.id, habitYear(h, year, idx, hidx)]));
+    const t = today(); const isCur = year === cy;
+
+    // overall level per day = share of active habits done
+    const overall = (d) => {
+      let act = 0, done = 0;
+      for (const h of habits) { const s = stats.get(h.id); if (d < s.start) continue; act++; if (s.days.get(d) === 4) done++; }
+      return act ? (done ? Math.max(1, Math.round((done / act) * 5)) : 0) : 0;
+    };
+    let perfect = 0, tracked = 0, shareSum = 0, checkins = 0;
+    for (const h of habits) checkins += stats.get(h.id).total;
+    const ys = new Date(year, 0, 1);
+    for (let dt = ys; iso(dt) <= t && dt.getFullYear() === year; dt = addDays(dt, 1)) {
+      const d = iso(dt); let act = 0, done = 0;
+      for (const h of habits) { const s = stats.get(h.id); if (d < s.start) continue; act++; if (s.days.get(d) === 4) done++; }
+      if (!act) continue; tracked++; shareSum += done / act; if (done === act) perfect++;
+    }
+
+    const prevHabits = allHabits.filter((h) => h.year === year - 1 && !h.archived);
+    const todayStatus = habits.map((h) => [h, habitStatus(h, t, idx, hidx)]);
+    const water = habits.find((h) => h.type === 'count' && /water/i.test(h.name)) || habits.find((h) => h.type === 'count' && /cup|glass/i.test(h.unit || ''));
+    const doneToday = todayStatus.filter(([, s]) => s.done).length;
+
+    const right = html`${yearSwitch(year)}<button class="btn btn-primary" data-act="new">${icon.plus(14)} New habit</button>`;
+    const sub = habits.length ? `${habits.length} habits in ${year}${isCur ? ` · ${doneToday} of ${habits.length} done today` : ''}` : `No habits in ${year} yet`;
+
+    if (!habits.length) {
+      render(el, html`<div class="pg-habits">${pageHead('Habits', sub, right)}
+        ${card({ body: html`<div class="empty">Habits live per year so each year starts fresh.<br>
+          ${prevHabits.length ? html`<button class="btn btn-primary mt-12" data-act="copy">Copy ${prevHabits.length} habits from ${year - 1}</button>` : html`<button class="btn btn-primary mt-12" data-act="new">Add your first habit</button>`}</div>` })}
+        ${archived.length ? archivedCard(archived) : ''}</div>`);
+    } else {
+      const tab = ['week', 'month', 'year'].includes(ctx.query.get('tab')) && (isCur || ctx.query.get('tab') !== 'week') ? ctx.query.get('tab') : isCur ? 'week' : 'month';
+      const mSel = Math.max(0, Math.min(11, ctx.query.has('m') ? Number(ctx.query.get('m')) : isCur ? new Date().getMonth() : 11));
+      // Logging first: every habit is one big tap target for today.
+      const logCard = isCur ? html`<section class="card c-logcard">
+        <div class="c-log-head"><div class="c-ring" style="--p:${habits.length ? doneToday / habits.length : 0}"><span>${doneToday}<small>/${habits.length}</small></span></div>
+          <div class="grow"><h3 class="card-title">Today</h3><div class="small ink2">${fmtDate(t, { weekday: 'long', month: 'long', day: 'numeric' })} · ${doneToday === habits.length ? 'every habit done. Lovely.' : `${habits.length - doneToday} to go`}</div></div></div>
+        <div class="c-log">${todayStatus.filter(([h]) => h !== water).map(([h, s]) => habitRow(h, s, t, stats.get(h.id).current, true))}</div>
+        ${water ? waterTracker(water, habitStatus(water, t, idx, hidx), t) : ''}
+      </section>` : '';
+      const overview = card({
+        title: `${year} overview`, meta: 'Darker = more habits done that day',
+        body: html`<div class="c-scroll">${yearHeat(year, overall, { label: (d) => `${shortD(d)} · tap for details` })}</div>
+          <div class="spread wrap">${heatLegend()}<span class="tiny muted">Tap any day to see or edit it</span></div>
+          <div class="c-stats4">
+            <div class="tile stat"><span class="label">Avg completion</span><span class="value">${pct(tracked ? shareSum / tracked : 0)}</span></div>
+            <div class="tile stat"><span class="label">Perfect days</span><span class="value">${perfect}</span></div>
+            <div class="tile stat"><span class="label">Check-ins</span><span class="value">${checkins.toLocaleString('en-CA')}</span></div>
+            <div class="tile stat"><span class="label">Days tracked</span><span class="value">${tracked}</span></div>
+          </div>`,
+      });
+      const tabs = [...(isCur ? [['week', 'This week']] : []), ['month', 'Monthly'], ['year', 'Yearly']];
+      const body = tab === 'week' ? html`${weekGrid(habits, stats)}`
+        : tab === 'month' ? monthView(habits, stats, year, mSel, t)
+        : html`${overview}
+          <div class="spread c-sec"><h2 class="c-h2">Your habits</h2><span class="small muted">Streaks count back from today</span></div>
+          <div class="c-hab-grid">${habits.map((h) => habitCard(h, stats.get(h.id), year, goalsFor(h)))}</div>`;
+
+      render(el, html`<div class="pg-habits">
+        ${pageHead('Habits', sub, right)}
+        ${logCard}
+        <div class="c-tabs">${seg(tabs, tab, 'tab')}</div>
+        <div class="c-tabbody">${body}</div>
+        ${archived.length ? archivedCard(archived) : ''}
+      </div>`);
+    }
+
+    const sc = el.querySelector('.c-scroll'); if (sc && year === cy) sc.scrollLeft = sc.scrollWidth; // show recent weeks first on narrow screens
+    const off = on(el, 'click', '[data-act]', async (e, b) => {
+      const a = b.dataset.act; const h = allHabits.find((x) => x.id === b.dataset.id);
+      if (a === 'year') return ctx.navigate(`habits?year=${b.dataset.value}${ctx.query.get('tab') ? `&tab=${ctx.query.get('tab')}` : ''}`);
+      if (a === 'tab') return ctx.navigate(`habits?year=${year}&tab=${b.dataset.value}`);
+      if (a === 'month') return ctx.navigate(`habits?year=${year}&tab=month&m=${b.dataset.value}`);
+      if (a === 'new') return habitModal(db, null, year);
+      if (a === 'edit' && h) return habitModal(db, h, year);
+      if (a === 'restore' && h) { await db.update('habits', h.id, { archived: false }); return toast('Habit restored'); }
+      if (a === 'day') return dayModal(db, b.dataset.date, habits);
+      if (a === 'copy') {
+        await db.insert('habits', prevHabits.map(({ id, created_at, updated_at, user_id, ...r }) => ({ ...r, year })));
+        return toast(`Copied ${prevHabits.length} habits into ${year}`);
+      }
+      if (!h) return;
+      const date = b.dataset.date || t;
+      const s = habitStatus(h, date, idx, hidx);
+      if (a === 'toggle') await toggle(db, h, date, s.done);
+      if (a === 'inc') await setCount(db, h, date, (s.value || 0) + 1);
+      if (a === 'dec') await setCount(db, h, date, (s.value || 0) - 1);
+      if (a === 'drop') { const v = Number(b.dataset.value); await setCount(db, h, date, s.value === v ? v - 1 : v); }
+    });
+    const offKey = on(el, 'keydown', '.c-tile[data-act]', (e, b) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); b.click(); } });
+    return () => { off(); offKey(); };
+  },
+};
+
+const MONTH_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** Share of eligible days in month m (0-11) where the habit's goal was hit; null before it started or in the future. */
+function monthRate(st, year, m, t) {
+  const n = new Date(year, m + 1, 0).getDate(); let elig = 0, done = 0;
+  for (let d = 1; d <= n; d++) {
+    const ds = `${year}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    if (ds > t || ds < st.start) continue;
+    elig++; if (st.days.get(ds) === 4) done++;
+  }
+  return elig ? { rate: done / elig, done, elig } : null;
+}
+// Data ramp #EEEDF0 → #7482CC (style guide)
+const rampBg = (r) => { const k = Math.max(0, Math.min(1, r)); const c = [[238, 116], [237, 130], [240, 204]].map(([a, b]) => Math.round(a + (b - a) * k)); return `rgb(${c.join(',')})`; };
+
+/** Monthly view: habits × 12 months (how often each goal was hit), then the chosen month day by day. */
+function monthView(habits, stats, year, mSel, t) {
+  const cy = new Date().getFullYear();
+  const lastM = year === cy ? new Date().getMonth() : 11;
+  const cols = Array.from({ length: 12 }, (_, m) => m);
+  const table = html`<div class="c-mtable" style="--cols:12">
+    <div class="c-mt-row c-mt-head"><span></span>${cols.map((m) => html`<button type="button" class="c-mt-mh ${m === mSel ? 'on' : ''}" data-act="month" data-value="${m}" ${m > lastM ? raw('disabled') : ''}>${MON[m]}</button>`)}</div>
+    ${habits.map((h) => { const st = stats.get(h.id); return html`<div class="c-mt-row">
+      <span class="c-wg-name">${habitIcon(h, 13)}<span class="truncate">${h.name}</span></span>
+      ${cols.map((m) => { const r = monthRate(st, year, m, t);
+        return r ? html`<button type="button" class="c-mt-cell ${m === mSel ? 'on' : ''} ${r.rate >= 0.7 ? 'dark' : ''}" style="background:${rampBg(r.rate)}" data-act="month" data-value="${m}" title="${h.name} · ${MONTH_LONG[m]}: ${r.done} of ${r.elig} days">${Math.round(r.rate * 100)}</button>`
+          : html`<span class="c-mt-cell none"></span>`; })}</div>`; })}
+  </div>`;
+  const n = new Date(year, mSel + 1, 0).getDate();
+  const lead = (new Date(year, mSel, 1).getDay() + 6) % 7;
+  const detail = habits.map((h) => {
+    const st = stats.get(h.id); const r = monthRate(st, year, mSel, t);
+    const dots = Array.from({ length: n }, (_, i) => {
+      const ds = `${year}-${String(mSel + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`;
+      const l = ds > t || ds < st.start ? -1 : st.days.get(ds) || 0;
+      return html`<span class="c-wc ${l === 4 ? 'on' : l > 0 ? 'part' : ''} ${l < 0 ? 'off' : ''} ${ds === t ? 'today' : ''}" data-act="day" data-date="${ds}" title="${shortD(ds)}"></span>`;
+    });
+    return html`<div class="c-md-row"><div class="c-md-name"><span class="c-emoji holo">${habitIcon(h, 14)}</span><div class="grow"><div class="c-hname truncate">${h.name}</div>
+      <div class="small muted">${r ? `${r.done} of ${r.elig} days · ${Math.round(r.rate * 100)}%` : 'Not tracked this month'}</div></div></div>
+      <div class="c-md-dots" style="--lead:${lead}">${dots}</div></div>`;
+  });
+  return html`${card({ title: `${year} by month`, meta: '% of days each goal was hit · tap a month', cls: 'c-monthcard', body: html`<div class="c-scroll">${table}</div>` })}
+    ${card({ title: `${MONTH_LONG[mSel]} ${year}`, meta: 'Tap a day to see or edit it', cls: 'c-monthdetail mt-20', body: html`<div class="c-md">${detail}</div>` })}`;
+}
+
+/** Last 7 days × every habit; tap a day to see or edit it. */
+function weekGrid(habits, stats) {
+  const days = Array.from({ length: 7 }, (_, i) => addDays(new Date(), i - 6));
+  let done = 0;
+  const rows = habits.map((h) => { const st = stats.get(h.id); return html`<div class="c-wg-row">
+    <span class="c-wg-name">${habitIcon(h, 13)}<span class="truncate">${h.name}</span></span>
+    ${days.map((dt) => { const d = iso(dt); const l = d < st.start ? -1 : st.days.get(d) || 0; if (l === 4) done++;
+      return html`<span class="c-wg-cell"><span class="c-wc ${l === 4 ? 'on' : l > 0 ? 'part' : ''} ${l < 0 ? 'off' : ''}" data-act="day" data-date="${d}" title="${shortD(d)} · ${h.name}: ${l === 4 ? 'done' : l > 0 ? 'partly' : 'not done'}"></span></span>`; })}</div>`; });
+  return card({
+    title: 'This week', meta: `${done} of ${habits.length * 7} check-ins`, cls: 'c-weekgrid',
+    body: html`<div class="c-wg"><div class="c-wg-row c-wg-head"><span></span>${days.map((dt, i) => html`<span class="c-wg-cell tiny ${i === 6 ? 'ink' : 'muted'}">${'SMTWTFS'[dt.getDay()]}<b>${dt.getDate()}</b></span>`)}</div>${rows}</div>`,
+  });
+}
+
+function habitCard(h, st, year, goals = []) {
+  return html`<section class="card c-habit">
+    <div class="spread"><div class="row"><span class="c-emoji holo">${habitIcon(h, 17)}</span>
+      <div><div class="card-title">${h.name}</div><div class="small muted">${describe(h)}</div></div></div>
+      <button class="btn btn-ghost icon-btn" data-act="edit" data-id="${h.id}" aria-label="Edit habit">${icon.edit(14)}</button></div>
+    ${yearHeat(year, (d) => st.days.get(d) || 0, { size: 'sm', label: (d) => `${shortD(d)} · ${st.days.get(d) === 4 ? 'done' : 'not done'}` })}
+    ${weekCircles(st)}
+    <div class="c-hstats">
+      <div><span class="c-big">${st.current}</span><span class="tiny muted">Current streak</span></div>
+      <div><span class="c-big">${pct(st.rate)}</span><span class="tiny muted">Success rate</span></div>
+      <div><span class="c-big">${st.best}</span><span class="tiny muted">Best streak</span></div>
+      <div><span class="c-big">${st.total}</span><span class="tiny muted">Total done</span></div>
+    </div>
+    ${goals.length ? html`<div class="c-hgoals"><span class="tiny muted">Supports</span>${goals.map((g) => html`<a class="tag c-hgoal" href="#/goals?year=${g.year}">${goalIcon(g, 11)} ${g.title}</a>`)}</div>` : ''}
+    </section>`;
+}
+const archivedCard = (list) => card({
+  title: 'Archived', meta: `${list.length}`, cls: 'mt-20',
+  body: html`${list.map((h) => html`<div class="list-row"><span class="c-emoji">${habitIcon(h, 15)}</span><span class="grow">${h.name}</span>
+    <button class="btn btn-sm" data-act="restore" data-id="${h.id}">Restore</button></div>`)}`,
+});

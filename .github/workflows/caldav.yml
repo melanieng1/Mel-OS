@@ -1,0 +1,42 @@
+# Two-way Apple Calendar sync every 30 minutes (calls the caldav-sync Edge Function).
+# Needs repo secrets SUPABASE_URL and SYNC_TOKEN (the same value as the Supabase secret SYNC_TOKEN).
+# Cost: public repos get unlimited free Actions minutes. Private repos get 2,000 free minutes/month;
+# each run bills as 1 minute, so every 30 min ≈ 1,440 min/month. If your repo is private and you
+# use Actions for anything else, change the cron to every hour: '7 * * * *' (≈ 720 min/month).
+# You can also tap Account → "Sync now" in the app at any time.
+name: Apple Calendar sync
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: caldav-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Sync
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SYNC_TOKEN" ]; then
+            echo "SUPABASE_URL / SYNC_TOKEN secrets are not set; skipping."
+            exit 0
+          fi
+          code=$(curl -sS -o result.json -w '%{http_code}' --max-time 120 -X POST \
+            -H "x-melos-token: $SYNC_TOKEN" -H "Content-Type: application/json" -d '{}' \
+            "${SUPABASE_URL%/}/functions/v1/caldav-sync")
+          echo "HTTP $code"
+          # Print counts only: event titles are private and Actions logs can be public.
+          jq '{ok, calendars, pulled, pushed, deleted, errors: ((.errors // []) | length)}' result.json || true
+          rm -f result.json
+          [ "$code" -lt 300 ]
