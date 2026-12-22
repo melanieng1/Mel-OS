@@ -142,22 +142,6 @@ label.field { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px
 }
 .orb-rose { filter: hue-rotate(-25deg) saturate(1.1); }
 .orb-sky { filter: hue-rotate(40deg); }
-.orb-voice {
-  background:
-    radial-gradient(ellipse 60% 18% at 45% 42%, rgba(255,255,255,.85), transparent 70%),
-    radial-gradient(ellipse 45% 30% at 30% 62%, rgba(162,166,240,.9), transparent 70%),
-    radial-gradient(ellipse 40% 26% at 62% 40%, rgba(201,181,242,.9), transparent 70%),
-    radial-gradient(ellipse 30% 22% at 70% 28%, rgba(240,199,231,.9), transparent 70%),
-    radial-gradient(ellipse 50% 30% at 55% 80%, rgba(241,236,251,.95), transparent 70%),
-    radial-gradient(circle at 50% 50%, #F7F4FC 0%, #EEE9F8 70%, #E6E0F4 100%);
-  box-shadow: inset 0 0 0 2.5px rgba(255,255,255,.95), inset 0 0 calc(var(--s, 200px) * .13) calc(var(--s, 200px) * .03) #fff, 0 calc(var(--s, 200px) * .07) calc(var(--s, 200px) * .17) rgba(169,155,219,.25), 0 0 calc(var(--s, 200px) * .1) rgba(255,255,255,.9);
-}
-.orb-voice::before { content: ""; position: absolute; inset: 8%; border-radius: 50%; background: inherit; filter: blur(calc(var(--s, 200px) * .06)); opacity: .9; }
-.orb-voice.listening { animation: breathe 2.4s ease-in-out infinite; }
-.orb-voice.listening::before { animation: swirl 6s linear infinite; }
-@keyframes breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.05); } }
-@keyframes swirl { to { transform: rotate(360deg); } }
-
 /* ============ Modal / sheet / toast ============ */
 .overlay { position: fixed; inset: 0; background: rgba(240,237,230,.55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); z-index: 50; display: grid; place-items: center; padding: 20px; animation: fade .15s ease; }
 .modal { width: min(520px, 100%); max-height: 88vh; overflow: auto; background: rgba(255,255,255,.92); border: 1px solid #fff; border-radius: 22px; box-shadow: var(--shadow-pop); padding: 20px 22px; display: flex; flex-direction: column; gap: 14px; }
@@ -169,14 +153,6 @@ label.field { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px
 .toast-act:hover { background: rgba(255,255,255,.26); }
 @keyframes fade { from { opacity: 0; } } @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
-/* Voice capture (12c) */
-.voice { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: calc(24px + var(--safe-t)) 20px calc(24px + var(--safe-b)); background: radial-gradient(ellipse at 50% 35%, #FAF8F4 0%, #F5F3EF 60%, #EEEBE5 100%); animation: fade .2s ease; }
-.voice .close { margin-top: 20px; }
-.voice .center { display: flex; flex-direction: column; align-items: center; gap: 28px; text-align: center; }
-.voice h2 { font-size: 30px; line-height: 1.15; letter-spacing: -0.025em; }
-.voice .transcript { max-width: 520px; min-height: 40px; color: var(--ink-2); font-size: 15px; }
-.voice .write { width: min(560px, 100%); display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 18px; background: rgba(255,255,255,.85); border: 1px solid #fff; border-radius: 28px; box-shadow: var(--shadow-card); }
-.voice .write input { flex: 1; border: 0; outline: 0; background: transparent; padding: 12px 0; font-size: 14px; }
 
 /* ============ Heatmap ============ */
 .heat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 1fr); gap: 3px; }
@@ -229,7 +205,14 @@ code { font: 500 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; back
 .cap-box { align-items: flex-end; padding: 6px 6px 6px 20px; gap: 6px; }
 .cap-box textarea { flex: 1; border: 0; background: transparent; outline: none; resize: none; font: inherit; font-size: 15px; line-height: 1.45; padding: 11px 0; min-height: 44px; max-height: 180px; color: var(--ink); }
 .cap-box textarea::placeholder { color: var(--muted); }
-.cap-box .a-voicebtn { flex: none; margin-bottom: 2px; }
+/* Dictate: a plain mic that types into the box; tap again (square) to stop. */
+.dict-btn { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--ivory-2); color: var(--ink); display: inline-grid; place-items: center; cursor: pointer; transition: background .15s ease, color .15s ease; }
+.dict-btn:hover { background: #E2DED6; }
+.dict-btn:focus-visible { outline: 2px solid var(--peri); outline-offset: 2px; }
+.dict-btn.on { background: var(--danger); color: #fff; animation: dict-pulse 1.6s ease-out infinite; }
+@keyframes dict-pulse { 0% { box-shadow: 0 0 0 0 rgba(228,111,106,.45); } 100% { box-shadow: 0 0 0 10px rgba(228,111,106,0); } }
+.cap-sheet .modal { gap: 12px; }
+@media (max-width: 760px) { .cap-sheet { place-items: end center; padding-bottom: calc(16px + var(--safe-b)); } }
 .cap-send { flex: none; width: 44px; height: 44px; padding: 0; }
 
 /* Dropdown filters: a pill that shows its label and the chosen value; the native select sits on top for touch + keyboard */
