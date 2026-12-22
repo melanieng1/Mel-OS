@@ -1,5 +1,5 @@
 // Mel OS service worker: offline app shell. Data is never cached here (Supabase calls go to network).
-const VERSION = 'melos-v7';
+const VERSION = 'melos-v8';
 const SHELL = ['./', 'index.html', 'config.js', 'css/tokens.css', 'css/app.css', 'css/a.css', 'css/b.css', 'css/c.css', 'css/d.css', 'css/calendar.css', 'css/e.css', 'css/f.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
