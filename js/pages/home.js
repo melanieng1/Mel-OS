@@ -196,7 +196,7 @@ export default {
     fillRows();
     const onResize = () => fillRows();
     window.addEventListener('resize', onResize);
-    wireCapture(el.querySelector('[data-capture]'), async (text) => announceCapture(await captureThought(text, 'text')));
+    wireCapture(el.querySelector('[data-capture]'), async (text, source) => announceCapture(await captureThought(text, source)));
     const logFor = (hid) => D.logs.find((l) => l.habit_id === hid && l.date === D.T);
     const onMQ = () => ctx.refresh();
     PHONE.addEventListener('change', onMQ);
