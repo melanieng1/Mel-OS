@@ -1,7 +1,7 @@
 // App shell: auth gate, sidebar, mobile tab bar, hash router, global search, seeding.
 import { db, auth, MODE, LS } from './store.js';
 import { html, render, on, orb, icon, lucide, esc, toast, modal, raw } from './ui.js';
-import { openVoice } from './capture.js';
+import { openCapture } from './capture.js';
 import { watchMedia } from './media.js';
 
 // Sidebar: [section label or '' for none, [[slug, label, lucide icon]]]. The last group is pinned to the bottom.
@@ -38,7 +38,7 @@ function shell(active) {
     <nav class="tabbar">
       <a href="#/home" class="${active === 'home' ? 'active' : ''}" aria-label="Home">${icon.home(22)}</a>
       <a href="#/todos" class="${active === 'todos' ? 'active' : ''}" aria-label="To-Dos">${icon.check(22)}</a>
-      <button class="plus" data-act="voice" aria-label="Capture">${orb('pearl', 56)}<span style="position:absolute;color:#fff">${icon.plus(22)}</span></button>
+      <button class="plus" data-act="capture" aria-label="Capture">${orb('pearl', 56)}<span style="position:absolute;color:#fff">${icon.plus(22)}</span></button>
       <a href="#/calendar" class="${active === 'calendar' ? 'active' : ''}" aria-label="Calendar">${icon.cal(22)}</a>
       <button data-act="menu" aria-label="Menu">${icon.menu(22)}</button>
     </nav>
@@ -60,7 +60,7 @@ async function renderPage() {
     const mod = await loadPage(route.slug);
     if (current.cleanup) { try { current.cleanup(); } catch {} }
     document.title = `${mod.title || 'Mel OS'} · Mel OS`;
-    const ctx = { db, params: route.params, query: route.query, navigate, refresh: renderPage, openVoice };
+    const ctx = { db, params: route.params, query: route.query, navigate, refresh: renderPage, openCapture };
     current = { slug: route.slug, mod, cleanup: (await mod.render(el, ctx)) || null };
   } catch (e) {
     console.error(e);
@@ -86,7 +86,7 @@ let t;
 db.on('*', () => { clearTimeout(t); t = setTimeout(() => { if (!current.mod?.manualRefresh) renderPage(); }, 40); });
 
 /* ---------- global actions ---------- */
-on(document, 'click', '[data-act="voice"]', () => openVoice());
+on(document, 'click', '[data-act="capture"]', () => openCapture());
 on(document, 'click', '[data-act="menu"]', () => document.getElementById('sidebar')?.classList.toggle('open'));
 on(document, 'click', '[data-act="search"]', () => openSearch());
 document.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); } });
