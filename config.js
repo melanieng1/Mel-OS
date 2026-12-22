@@ -5,6 +5,6 @@
 // NEVER put service-role keys, AI keys or iCloud passwords here — those live in
 // Supabase Edge Function secrets only.
 window.MELOS_CONFIG = {
-  supabaseUrl: '',
-  supabaseAnonKey: '',
+  supabaseUrl: 'curkiojevcmkddguunwh.supabase.co',
+  supabaseAnonKey: 'sb_publishable_x7v3Prodi2RcoRrS_LZYcQ_jjiJCWvd',
 };
