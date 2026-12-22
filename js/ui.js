@@ -73,7 +73,7 @@ export const seg = (items, active, act = 'seg') => html`<div class="seg">${items
   const [v, l] = Array.isArray(it) ? it : [it, it];
   return html`<button class="${String(v) === String(active) ? 'active' : ''}" data-act="${act}" data-value="${v}">${l}</button>`;
 })}</div>`;
-export const orb = (kind = 'pearl', size = 24, extra = '') => html`<span class="orb orb-${kind === 'voice' ? 'voice' : 'pearl'} ${kind === 'rose' ? 'orb-rose' : kind === 'sky' ? 'orb-sky' : ''} ${extra}" style="width:${size}px;height:${size}px;--s:${size}px"></span>`;
+export const orb = (kind = 'pearl', size = 24, extra = '') => html`<span class="orb orb-pearl ${kind === 'rose' ? 'orb-rose' : kind === 'sky' ? 'orb-sky' : ''} ${extra}" style="width:${size}px;height:${size}px;--s:${size}px"></span>`;
 export const progress = (pct) => html`<div class="progress"><span style="width:${Math.max(0, Math.min(100, pct || 0))}%"></span></div>`;
 export const check = (on, act = 'toggle', id = '') => html`<button class="check ${on ? 'on' : ''}" data-act="${act}" data-id="${id}" aria-label="toggle"></button>`;
 export const empty = (msg) => html`<div class="empty">${msg}</div>`;
@@ -150,24 +150,73 @@ export const icon = {
   chevron: L('chevron-right', 16), back: L('chevron-left', 16), link: L('link', 16), upload: L('upload', 16),
 };
 
-/* ---------- shared capture box (Home widget + Thought Dump) ---------- */
-/** One design everywhere: auto-growing text box, voice orb, icon-only send. Wire it with wireCapture(). */
-export const captureBox = ({ placeholder = 'Capture a thought, to-do, place, anything…', value = '', cls = '', orbSize = 40 } = {}) => html`
+/* ---------- shared capture box (Home widget + Thought Dump + the phone's + sheet) ---------- */
+/** One design everywhere: auto-growing text box, a Dictate (mic) button and an icon-only send. Wire it with wireCapture(). */
+export const captureBox = ({ placeholder = 'Capture a thought, to-do, place, anything…', value = '', cls = '' } = {}) => html`
   <form class="capture-bar cap-box ${cls}" data-capture>
     <textarea name="text" rows="1" placeholder="${placeholder}" autocomplete="off" aria-label="Capture a thought">${value}</textarea>
-    <button type="button" class="a-voicebtn" data-act="voice" aria-label="Capture by voice">${orb('voice', orbSize)}</button>
-    <button class="btn btn-primary cap-send" aria-label="Save">${icon.send(16)}</button>
+    ${dictateBtn()}
+    <button class="btn btn-primary cap-send" aria-label="Send">${icon.send(16)}</button>
   </form>`;
-/** Enter saves, Shift+Enter adds a line; the box grows with the text. onSubmit(text) runs after the box is cleared. */
+/** Plain mic button: tap to dictate into a text box, tap again to stop. Wire it with wireDictate(). */
+export const dictateBtn = () => html`<button type="button" class="dict-btn" data-dictate aria-label="Dictate" aria-pressed="false" title="Dictate">${lucide('mic', 18)}</button>`;
+/**
+ * Enter sends, Shift+Enter adds a line; the box grows with the text. The mic dictates into the box and never sends:
+ * onSubmit(text, source) runs after the box is cleared, with source 'voice' if any of it was dictated, else 'text'.
+ * Returns { stop } to end dictation (e.g. when a sheet closes).
+ */
 export function wireCapture(form, onSubmit, { onInput } = {}) {
-  if (!form) return;
+  if (!form) return { stop() {} };
   const ta = form.querySelector('textarea');
   const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 180) + 'px'; };
-  const submit = () => { const text = ta.value.trim(); if (!text) { ta.focus(); return; } ta.value = ''; grow(); onInput?.(''); onSubmit(text); };
+  const mic = wireDictate(form.querySelector('[data-dictate]'), ta, { onChange: (v) => { grow(); onInput?.(v); } });
+  const submit = () => {
+    const text = ta.value.trim(); if (!text) { ta.focus(); return; }
+    const source = mic.used ? 'voice' : 'text';
+    mic.cancel(); ta.value = ''; grow(); onInput?.(''); onSubmit(text, source);
+  };
   ta.addEventListener('input', () => { grow(); onInput?.(ta.value); });
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
   form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
   requestAnimationFrame(grow);
+  return { stop: () => mic.cancel() };
+}
+/**
+ * wireDictate(button, textarea, { onChange }) — speech goes into the box after what's already there.
+ * Tap to start, tap to stop; typing also stops it. Nothing speaks back and nothing is sent.
+ * Returns { used, cancel() }: used = something was dictated since the last cancel; cancel() stops and drops late results.
+ */
+export function wireDictate(btn, ta, { onChange } = {}) {
+  if (!btn || !ta) return { used: false, cancel() {} };
+  let listening = false; let active = false;
+  const ctl = { used: false, cancel() { active = false; ctl.used = false; d.stop(); } };
+  const set = (on) => {
+    listening = on;
+    btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on));
+    btn.setAttribute('aria-label', on ? 'Stop dictating' : 'Dictate'); btn.title = on ? 'Stop dictating' : 'Dictate';
+    btn.innerHTML = String(lucide(on ? 'square' : 'mic', on ? 14 : 18));
+  };
+  const d = dictate({
+    onText: (full, interim) => {
+      if (!active) return;
+      if (!ta.isConnected) { ctl.cancel(); return; } // the page re-rendered under us
+      ta.value = full + (interim ? (full && !/\s$/.test(full) ? ' ' : '') + interim : '');
+      ta.scrollTop = ta.scrollHeight; ctl.used = true; onChange?.(ta.value);
+    },
+    onState: (on) => { if (btn.isConnected) set(on); },
+    onError: (err) => {
+      set(false);
+      toast(err === 'unsupported' ? 'Dictation isn’t supported in this browser. Try Safari or Chrome, or your keyboard’s mic.'
+        : err === 'not-allowed' ? 'Microphone is blocked. Allow it in your browser settings.' : 'Dictation stopped. Tap the mic to carry on.');
+    },
+  });
+  btn.addEventListener('click', () => {
+    if (listening) { d.stop(); return; }
+    const cur = ta.value.replace(/\s+$/, '');
+    active = true; d.start(cur ? cur + ' ' : '');
+  });
+  ta.addEventListener('input', () => { if (listening) d.stop(); }); // typing takes over
+  return ctl;
 }
 
 /* ---------- dropdown filters (replace rows of chips) ---------- */
