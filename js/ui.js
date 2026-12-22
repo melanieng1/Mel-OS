@@ -156,7 +156,7 @@ export const captureBox = ({ placeholder = 'Capture a thought, to-do, place, any
   <form class="capture-bar cap-box ${cls}" data-capture>
     <textarea name="text" rows="1" placeholder="${placeholder}" autocomplete="off" aria-label="Capture a thought">${value}</textarea>
     ${dictateBtn()}
-    <button class="btn btn-primary cap-send" aria-label="Send">${icon.send(16)}</button>
+    <button class="cap-send" aria-label="Send">${lucide('arrow-up', 18)}</button>
   </form>`;
 /** Plain mic button: tap to dictate into a text box, tap again to stop. Wire it with wireDictate(). */
 export const dictateBtn = () => html`<button type="button" class="dict-btn" data-dictate aria-label="Dictate" aria-pressed="false" title="Dictate">${lucide('mic', 18)}</button>`;
@@ -168,7 +168,8 @@ export const dictateBtn = () => html`<button type="button" class="dict-btn" data
 export function wireCapture(form, onSubmit, { onInput } = {}) {
   if (!form) return { stop() {} };
   const ta = form.querySelector('textarea');
-  const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 180) + 'px'; };
+  const send = form.querySelector('.cap-send');
+  const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 180) + 'px'; send?.classList.toggle('ready', !!ta.value.trim()); };
   const mic = wireDictate(form.querySelector('[data-dictate]'), ta, { onChange: (v) => { grow(); onInput?.(v); } });
   const submit = () => {
     const text = ta.value.trim(); if (!text) { ta.focus(); return; }
