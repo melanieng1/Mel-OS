@@ -42,7 +42,7 @@ Open <http://localhost:8000>. With `config.js` left empty, Mel OS runs in **demo
 
 ### 2. Create the tables
 
-**Easiest:** Supabase → **SQL Editor** → New query → paste all of `supabase/migrations/0001_init.sql` → **Run**. Then do the same, in order, with `0002_cycle.sql` (the Cycle tables), `0003_workouts.sql` (the Workouts tables), `0004_icons.sql` (Lucide icons for projects, goals and habits) and `0005_routines_photos.sql` (workout routines, photo framing and credits, journal stickers and weather).
+**Easiest:** Supabase → **SQL Editor** → New query → paste all of `supabase/migrations/0001_init.sql` → **Run**. Then do the same, in order, with `0002_cycle.sql` (the Cycle tables), `0003_workouts.sql` (the Workouts tables), `0004_icons.sql` (Lucide icons for projects, goals and habits) `0005_routines_photos.sql` (workout routines, photo framing and credits, journal stickers and weather) and `0006_todo_order.sql` (your drag order for to-dos).
 
 **Or with the CLI** (see step 5 for installing it):
 
