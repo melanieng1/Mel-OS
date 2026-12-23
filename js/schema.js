@@ -11,7 +11,7 @@ export const SCHEMA = {
 
   todos: { title: 'text', notes: 'text', due_date: 'date', priority: 'int' /* 1 high..3 low */,
     bucket: 'text' /* now|next|later */, done: 'bool', done_at: 'ts', project_id: 'text', thought_id: 'text',
-    scheduled_start: 'ts', scheduled_end: 'ts', event_id: 'text' },
+    scheduled_start: 'ts', scheduled_end: 'ts', event_id: 'text', sort_order: 'num' /* her drag order within a column; null = AI order */ },
 
   projects: { name: 'text', icon: 'text' /* Lucide name */, emoji: 'text' /* legacy, unused */, status: 'text' /* active|idea|done */, description: 'text',
     next_step: 'text', progress: 'int', steps: 'json' /* [{title, done}] */, last_touched_at: 'ts', goal_id: 'text', source: 'text' },
