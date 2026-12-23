@@ -3,6 +3,7 @@ import { db, auth, MODE, LS } from './store.js';
 import { html, render, on, orb, icon, lucide, esc, toast, modal, raw } from './ui.js';
 import { openCapture } from './capture.js';
 import { watchMedia } from './media.js';
+import { dragSort } from './drag-sort.js';
 
 // Sidebar: [section label or '' for none, [[slug, label, lucide icon]]]. The last group is pinned to the bottom.
 export const NAV = [
@@ -15,6 +16,55 @@ export const NAV = [
   ['', [['wrapped', 'Yearly Wrapped', 'sparkles'], ['account', 'Account', 'user']]],
 ];
 const SLUGS = NAV.flatMap(([, items]) => items.map(([s]) => s));
+
+/* Her own sidebar order: drag tabs within or between sections. Saved to the account as settings key `nav_order`
+   (one list of slugs per NAV group), cached on the device so the sidebar paints in her order straight away. */
+const NAV_KEY = 'melos:nav_order';
+let navOrder = null;
+try { navOrder = JSON.parse(LS.getItem(NAV_KEY) || 'null'); } catch {}
+function navGroups() {
+  if (!Array.isArray(navOrder)) return NAV;
+  const byslug = Object.fromEntries(NAV.flatMap(([, items]) => items.map((it) => [it[0], it])));
+  const seen = new Set();
+  const groups = NAV.map(([label], gi) => [label, (navOrder[gi] || []).filter((s) => byslug[s] && !seen.has(s) && seen.add(s)).map((s) => byslug[s])]);
+  NAV.forEach(([, items], gi) => items.forEach((it) => { if (!seen.has(it[0])) groups[gi][1].push(it); })); // new tabs keep their default section
+  return groups;
+}
+async function loadNavOrder() {
+  const saved = await db.setting('nav_order', null).catch(() => undefined);
+  if (saved === undefined) return; // offline: keep the cached order
+  navOrder = Array.isArray(saved) ? saved : null;
+  if (navOrder) LS.setItem(NAV_KEY, JSON.stringify(navOrder)); else LS.removeItem(NAV_KEY);
+}
+let stopNavDrag = null;
+function wireNavDrag() {
+  stopNavDrag?.();
+  const side = document.getElementById('sidebar');
+  if (!side) return;
+  stopNavDrag = dragSort(side, {
+    item: '.nav a', zone: '.nav-group', scroller: side,
+    onDrop: () => {
+      const before = navOrder;
+      navOrder = [...side.querySelectorAll('.nav-group')].map((g) => [...g.querySelectorAll('a[data-slug]')].map((a) => a.dataset.slug));
+      LS.setItem(NAV_KEY, JSON.stringify(navOrder));
+      db.setSetting('nav_order', navOrder).catch(() => toast('Couldn’t save the sidebar order'));
+      toast('Sidebar updated', 5000, { label: 'Undo', onClick: () => {
+        navOrder = before;
+        if (before) LS.setItem(NAV_KEY, JSON.stringify(before)); else LS.removeItem(NAV_KEY);
+        db.setSetting('nav_order', before).catch(() => {});
+        redrawSidebar();
+      } });
+    },
+  });
+}
+function redrawSidebar() {
+  const side = document.getElementById('sidebar'); if (!side) return;
+  const open = side.classList.contains('open'); const top = side.scrollTop;
+  const tmp = document.createElement('div'); tmp.innerHTML = String(shell(routeSlug));
+  side.replaceWith(tmp.querySelector('#sidebar'));
+  const fresh = document.getElementById('sidebar'); fresh.classList.toggle('open', open); fresh.scrollTop = top;
+  wireNavDrag();
+}
 const app = document.getElementById('app');
 
 function parseRoute() {
@@ -30,8 +80,8 @@ function shell(active) {
     <aside class="sidebar" id="sidebar">
       <a class="logo" href="#/home">${orb('pearl', 22)}Mel OS</a>
       <button class="search" data-act="search">${icon.search()} Search everything <kbd>⌘K</kbd></button>
-      ${NAV.map(([group, items], gi) => html`<nav class="nav nav-group ${gi === NAV.length - 1 ? 'nav-bottom' : ''} ${group ? '' : 'nav-solo'}">${group ? html`<div class="nav-label">${group}</div>` : ''}
-        ${items.map(([s, l, ic]) => html`<a href="#/${s}" class="${s === active ? 'active' : ''}" ${s === active ? raw('aria-current="page"') : ''}>${lucide(ic, 16)}${l}</a>`)}</nav>`)}
+      ${navGroups().map(([group, items], gi) => html`<nav class="nav nav-group ${gi === NAV.length - 1 ? 'nav-bottom' : ''} ${group ? '' : 'nav-solo'}">${group ? html`<div class="nav-label">${group}</div>` : ''}
+        ${items.map(([s, l, ic]) => html`<a href="#/${s}" data-slug="${s}" draggable="false" class="${s === active ? 'active' : ''}" ${s === active ? raw('aria-current="page"') : ''}>${lucide(ic, 16)}${l}</a>`)}</nav>`)}
       ${MODE === 'local' ? html`<p class="tiny muted" style="padding:18px 8px 0">Demo mode · data stays in this browser. Connect Supabase in <a href="#/account">Account</a>.</p>` : ''}
     </aside>
     <main class="main" id="page"></main>
@@ -75,6 +125,7 @@ async function onRoute() {
   if (slug !== routeSlug || !document.getElementById('page')) {
     routeSlug = slug;
     render(app, shell(slug));
+    wireNavDrag();
     window.scrollTo(0, 0);
   }
   document.getElementById('sidebar')?.classList.remove('open');
@@ -153,6 +204,7 @@ async function boot() {
     history.replaceState(null, '', location.pathname + '#/thought-dump');
     announceCapture(res);
   }
+  await loadNavOrder();
   routeSlug = null;
   if (!window.__melosRouted) { window.addEventListener('hashchange', onRoute); window.__melosRouted = true; }
   onRoute();
