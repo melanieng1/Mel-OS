@@ -60,7 +60,9 @@ Home sits alone at the top. Each section is listed with its tabs and their Lucid
 Notes:
 - Cycle uses moon, not droplet, because the Habits water tracker already uses drops.
 - Health and Workouts stay separate pages.
-- `NAV` in `js/app.js` is the source of truth.
+- `NAV` in `js/app.js` is the source of truth for the default order.
+- **Her own order:** press and drag a tab (hold, then drag on phones) to move it within or between sections; a blue line shows where it lands, no grip icons, Undo toast. Saved to the account as `settings` key `nav_order` (one slug list per NAV group, cached on the device in `melos:nav_order`); tabs added later keep their default section (`navGroups()`).
+- Drag code is shared with To-Dos: `dragSort()` in `js/drag-sort.js` (pointer events, blue `.drop-line`, auto-scroll, Esc cancels).
 
 ## Page specs
 - **Home**: greeting + a **customizable widget grid**.
@@ -78,6 +80,7 @@ Notes:
   - Figma: 02 Thought Dump (brain map), 02b Thought Dump · Inbox.
 - **To-Dos**: Now / Next / Later columns, AI priority (due date + priority + age), "continue where you left off" projects, drag onto Calendar to time-block.
   - Hovering a card explains its rank (`whyRank()` in `js/pages/a-lib.js`).
+  - **Drag to prioritise:** drag a card up or down (hold first on phones) to set her own order, or into another column; blue line, Undo. Saved as `todos.sort_order` (migration 0006). Cards with no place yet (new, or moved by menu / "Move to Now" / the edit sheet) sit at the top in AI order (`colSort()`). A column she has ordered shows "Sort by AI" (with Undo) instead of its hint.
   - A "due soon but not in Now" card lists to-dos in Next/Later that are overdue or due by tomorrow: tap one or "Move all to Now" (with Undo).
   - Ticking one off shows "Done" with Undo. A brain icon marks to-dos captured in Thought Dump.
   - Phones show Now / Next / Later as tabs, one column at a time.
@@ -265,7 +268,7 @@ Notes:
 6. Health Shortcut, Calendar CalDAV sync, share-sheet → Library, then Goals, Journal, People, Travel, Wishlist, Wrapped
 
 ## Build status (Dec 2026)
-- **Built end to end:** all 18 pages, the public `share.html`, the Supabase migrations (0001 base, 0002 cycle, 0003 workouts, 0004 icons, 0005 routines + photo framing + photo credits + journal sticker and weather) and 8 Edge Functions (including `contact-photos` and `journal-clean`), the GitHub Actions workflows (Pages deploy, keep-alive, CalDAV sync) and README.md with setup steps.
+- **Built end to end:** all 18 pages, the public `share.html`, the Supabase migrations (0001 base, 0002 cycle, 0003 workouts, 0004 icons, 0005 routines + photo framing + photo credits + journal sticker and weather, 0006 to-do drag order) and 8 Edge Functions (including `contact-photos` and `journal-clean`), the GitHub Actions workflows (Pages deploy, keep-alive, CalDAV sync) and README.md with setup steps.
 - **Not yet deployed or connected:** the user creates the Supabase project and GitHub repo with her own accounts. With `config.js` empty, the app runs in demo mode with seeded sample data stored in localStorage.
 - **Git:** private repo `melanieng-pm/MelOS` (branch `main`). `melanieng-pm` is Melanie's BetterUp GitHub account (a member of the `betterup` org); this Mac also has a second account, `melanieng1`, so push with the active gh account (`git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push`). GitHub Pages isn't turned on yet, so the Pages workflow fails on each push and nothing is published. The Supabase project isn't set up yet.
 - **Code map:**
