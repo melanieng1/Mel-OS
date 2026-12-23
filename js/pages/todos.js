@@ -1,9 +1,17 @@
-// To-Dos: Now / Next / Later with AI priority, drag & drop, time-blocking onto the Calendar.
+// To-Dos: Now / Next / Later with AI priority, drag to set your own order, time-blocking onto the Calendar.
 import { html, render, on, pageHead, empty, toast, modal, field, input, textarea, select, check, progress, icon, lucide, fmtDate, fmtTime, today, iso, ago, addDays, confirmBox, holoClass } from '../ui.js';
 import { todoScore, byScore, dueChip, prioDots, safe, whyRank, projectIcon } from './a-lib.js';
+import { dragSort } from '../drag-sort.js';
 
 const BUCKETS = [['now', 'Now', 'Doing today / this week'], ['next', 'Next', 'Coming up'], ['later', 'Later', 'Someday soon']];
 const S = { showDone: false, col: 'now' }; // col = the column shown on phones
+
+/* Column order: once she drags in a column, its cards keep her order (todos.sort_order).
+   Cards without a place yet (new, or moved in from another column some other way) sit on top, most urgent first. */
+const colSort = (items) => [
+  ...items.filter((t) => t.sort_order == null).sort(byScore),
+  ...items.filter((t) => t.sort_order != null).sort((a, b) => a.sort_order - b.sort_order),
+];
 
 async function editTodo(db, t, projects, bucket = 'next') {
   const isNew = !t;
@@ -22,6 +30,7 @@ async function editTodo(db, t, projects, bucket = 'next') {
     onSubmit: async (f) => {
       if (!f.title) return false;
       const patch = { title: f.title, notes: f.notes, due_date: f.due_date, priority: Number(f.priority) || 2, bucket: f.bucket, project_id: f.project_id };
+      if (!isNew && f.bucket !== (t.bucket || 'next')) patch.sort_order = null; // lands on top of its new column
       if (isNew) await db.insert('todos', { ...patch, done: false });
       else await db.update('todos', t.id, patch);
       if (f.project_id) await db.update('projects', f.project_id, { last_touched_at: new Date().toISOString() });
@@ -69,7 +78,7 @@ export async function scheduleTodo(db, t) {
 
 function todoCard(t, projMap) {
   const p = projMap.get(t.project_id);
-  return html`<article class="a-todo" draggable="true" data-todo="${t.id}" title="${whyRank(t)}">
+  return html`<article class="a-todo" data-todo="${t.id}" title="${t.sort_order != null ? 'You placed this here. Drag to move it.' : whyRank(t)}">
     ${check(t.done, 'done', t.id)}
     <div class="grow">
       <button class="a-todo-title" data-act="edit" data-id="${t.id}">${t.title}</button>
@@ -143,14 +152,17 @@ export default {
       <div class="seg a-coltabs" role="tablist">${BUCKETS.map(([k, label]) => html`<button class="${S.col === k ? 'active' : ''}" data-act="col" data-value="${k}" role="tab">${label} <span class="a-count">${counts[k]}</span></button>`)}</div>
 
       <div class="a-board">${BUCKETS.map(([k, label, hint]) => {
-        const items = open.filter((t) => (t.bucket || 'next') === k).sort(byScore);
+        const items = colSort(open.filter((t) => (t.bucket || 'next') === k));
+        const mine = items.some((t) => t.sort_order != null);
         return html`<section class="card a-col ${S.col === k ? 'on' : ''}" data-col="${k}">
-          <div class="card-head"><h3 class="card-title">${label} <span class="a-count">${items.length}</span></h3><span class="card-meta">${hint}</span></div>
+          <div class="card-head"><h3 class="card-title">${label} <span class="a-count">${items.length}</span></h3>${mine
+            ? html`<button class="btn btn-ghost btn-sm a-aiorder" data-act="ai-order" data-col="${k}" title="Put this column back in AI priority order">${lucide('sparkles', 12)} Sort by AI</button>`
+            : html`<span class="card-meta">${hint}</span>`}</div>
           <div class="a-col-list" data-drop="${k}">${items.length ? items.map((t) => todoCard(t, projMap)) : html`<div class="a-col-empty">Drop to-dos here</div>`}</div>
           <form class="a-add" data-add="${k}"><span class="a-add-plus">${icon.plus(14)}</span><input name="title" placeholder="Add to ${label}…" autocomplete="off"></form>
         </section>`;
       })}</div>
-      <p class="tiny muted a-hint">Sorted by AI priority: due date proximity + priority + how long it's been waiting. Hover a card to see why it's where it is. Drag cards between columns, or use the ••• menu to move or time-block one on your Calendar.</p>
+      <p class="tiny muted a-hint">Sorted by AI priority (due date + priority + how long it's been waiting) until you drag. Drag a card up or down to set your own order, or into another column; on a phone, hold it first. New to-dos land at the top. “Sort by AI” puts a column back in AI order. Use the ••• menu to time-block one on your Calendar.</p>
 
       <section class="card a-done">
         <button class="spread a-done-head" data-act="toggle-done"><h3 class="card-title">Done <span class="a-count">${done.length}</span></h3><span class="small muted">${S.showDone ? 'Hide' : 'Show recent'} ${icon.chevron(14)}</span></button>
@@ -166,27 +178,44 @@ export default {
       if (!t.done) toast(`Done: ${t.title}`, 5000, { label: 'Undo', onClick: () => db.update('todos', id, { done: false, done_at: null }) });
     };
 
-    // drag & drop
-    let dragId = null;
+    // drag to reorder or move between columns (pointer-based, works on phones too)
+    const stopDrag = dragSort(el, {
+      item: '.a-todo', zone: '.a-col-list', zoneBox: (z) => z.closest('.a-col') || z,
+      onDrop: async (card, list) => {
+        const t = get(card.dataset.todo); if (!t) return;
+        const col = list.dataset.drop;
+        const ids = [...list.querySelectorAll('.a-todo')].map((c) => c.dataset.todo);
+        const prev = []; const jobs = [];
+        ids.forEach((id, i) => {
+          const x = get(id); if (!x) return;
+          const patch = {};
+          if (x.sort_order !== i + 1) patch.sort_order = i + 1;
+          if (id === t.id && (t.bucket || 'next') !== col) patch.bucket = col;
+          if (!Object.keys(patch).length) return;
+          prev.push([id, { sort_order: x.sort_order ?? null, bucket: x.bucket || 'next' }]);
+          jobs.push(db.update('todos', id, patch));
+        });
+        await Promise.all(jobs);
+        const where = (t.bucket || 'next') !== col ? `Moved to ${BUCKETS.find((b) => b[0] === col)[1]}` : 'Order saved';
+        toast(where, 5000, { label: 'Undo', onClick: () => Promise.all(prev.map(([id, p]) => db.update('todos', id, p))) });
+      },
+    });
     const offs = [
-      on(el, 'dragstart', '[data-todo]', (e, c) => { dragId = c.dataset.todo; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragId); e.dataTransfer.setData('application/x-melos-todo', dragId); c.classList.add('dragging'); }),
-      on(el, 'dragend', '[data-todo]', (e, c) => { c.classList.remove('dragging'); el.querySelectorAll('.a-col.over').forEach((x) => x.classList.remove('over')); }),
-      on(el, 'dragover', '[data-col]', (e, col) => { if (!dragId) return; e.preventDefault(); col.classList.add('over'); }),
-      on(el, 'dragleave', '[data-col]', (e, col) => { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); }),
-      on(el, 'drop', '[data-col]', async (e, col) => {
-        e.preventDefault(); col.classList.remove('over');
-        const t = get(dragId); dragId = null;
-        if (t && t.bucket !== col.dataset.col) { await db.update('todos', t.id, { bucket: col.dataset.col }); toast(`Moved to ${BUCKETS.find((b) => b[0] === col.dataset.col)[1]}`); }
-      }),
       on(el, 'click', '[data-act="done"]', (e, b) => toggleDone(b.dataset.id)),
       on(el, 'click', '[data-act="edit"]', (e, b) => editTodo(db, get(b.dataset.id), projects)),
       on(el, 'click', '[data-act="new"]', () => editTodo(db, null, projects, 'now')),
       on(el, 'click', '[data-act="col"]', (e, b) => { S.col = b.dataset.value; ctx.refresh(); }),
-      on(el, 'click', '[data-act="to-now"]', async (e, b) => { await db.update('todos', b.dataset.id, { bucket: 'now' }); toast('Moved to Now'); }),
+      on(el, 'click', '[data-act="to-now"]', async (e, b) => { await db.update('todos', b.dataset.id, { bucket: 'now', sort_order: null }); toast('Moved to Now'); }),
       on(el, 'click', '[data-act="nudge-all"]', async () => {
-        const moved = nudge.map((t) => [t.id, t.bucket || 'next']);
-        for (const [id] of moved) await db.update('todos', id, { bucket: 'now' });
-        toast(`Moved ${moved.length} to Now`, 5000, { label: 'Undo', onClick: async () => { for (const [id, b] of moved) await db.update('todos', id, { bucket: b }); } });
+        const moved = nudge.map((t) => [t.id, t.bucket || 'next', t.sort_order ?? null]);
+        for (const [id] of moved) await db.update('todos', id, { bucket: 'now', sort_order: null });
+        toast(`Moved ${moved.length} to Now`, 5000, { label: 'Undo', onClick: async () => { for (const [id, b, o] of moved) await db.update('todos', id, { bucket: b, sort_order: o }); } });
+      }),
+      on(el, 'click', '[data-act="ai-order"]', async (e, b) => {
+        const col = b.dataset.col;
+        const mine = open.filter((t) => (t.bucket || 'next') === col && t.sort_order != null).map((t) => [t.id, t.sort_order]);
+        await Promise.all(mine.map(([id]) => db.update('todos', id, { sort_order: null })));
+        toast(`${BUCKETS.find((x) => x[0] === col)[1]} is back in AI order`, 5000, { label: 'Undo', onClick: () => Promise.all(mine.map(([id, o]) => db.update('todos', id, { sort_order: o }))) });
       }),
       on(el, 'click', '[data-act="toggle-done"]', () => { S.showDone = !S.showDone; ctx.refresh(); }),
       on(el, 'click', '[data-act="todo-menu"]', (e, b) => {
@@ -196,7 +225,7 @@ export default {
           const m = ev.target.closest('[data-move]'); const a = ev.target.closest('[data-pact]');
           if (!m && !a) return;
           close();
-          if (m) { await db.update('todos', t.id, { bucket: m.dataset.move }); toast(`Moved to ${BUCKETS.find((x) => x[0] === m.dataset.move)[1]}`); }
+          if (m) { await db.update('todos', t.id, { bucket: m.dataset.move, sort_order: null }); toast(`Moved to ${BUCKETS.find((x) => x[0] === m.dataset.move)[1]}`); }
           else if (a.dataset.pact === 'schedule') scheduleTodo(db, t);
           else if (a.dataset.pact === 'edit') editTodo(db, t, projects);
           else if (a.dataset.pact === 'delete' && (await confirmBox(`Delete “${t.title}”?`))) { if (t.event_id) await safe(db.remove('events', t.event_id), null); await db.remove('todos', t.id); toast('Deleted'); }
@@ -211,7 +240,7 @@ export default {
       }),
     ];
     if (S.focusAdd) { el.querySelector(`[data-add="${S.focusAdd}"] input`)?.focus(); S.focusAdd = null; }
-    return () => { offs.forEach((f) => f()); document.querySelectorAll('.a-pop').forEach((x) => x.remove()); };
+    return () => { stopDrag(); offs.forEach((f) => f()); document.querySelectorAll('.a-pop').forEach((x) => x.remove()); };
   },
 };
 export { todoScore };
