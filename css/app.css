@@ -142,6 +142,15 @@ label.field { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px
 }
 .orb-rose { filter: hue-rotate(-25deg) saturate(1.1); }
 .orb-sky { filter: hue-rotate(40deg); }
+/* ============ Drag to reorder (js/drag-sort.js): sidebar tabs and to-dos ============ */
+.nav a, .a-todo { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: 90; pointer-events: none; margin: 0 !important; padding: 0 !important; gap: 0; border: 0 !important; min-height: 0 !important; background: none !important; box-shadow: none !important; opacity: .8; }
+.drag-ghost > * { box-shadow: 0 10px 28px rgba(60,52,40,.18), 0 2px 6px rgba(60,52,40,.08) !important; background: rgba(255,255,255,.96) !important; border-radius: 10px; }
+.drag-src { opacity: .35; }
+.drop-line { position: fixed; z-index: 91; height: 3px; border-radius: 2px; background: #2F80ED; pointer-events: none; display: none; }
+.is-sorting, .is-sorting * { cursor: grabbing !important; -webkit-user-select: none !important; user-select: none !important; }
+.sidebar.sorting .nav-group:not(:has(a)) { min-height: 30px; }
+
 /* ============ Modal / sheet / toast ============ */
 .overlay { position: fixed; inset: 0; background: rgba(240,237,230,.55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); z-index: 50; display: grid; place-items: center; padding: 20px; animation: fade .15s ease; }
 .modal { width: min(520px, 100%); max-height: 88vh; overflow: auto; background: rgba(255,255,255,.92); border: 1px solid #fff; border-radius: 22px; box-shadow: var(--shadow-pop); padding: 20px 22px; display: flex; flex-direction: column; gap: 14px; }
