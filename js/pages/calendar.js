@@ -40,6 +40,29 @@ function layoutDay(events, day) {
   return items;
 }
 
+/** Lay out all-day events once across their visible dates, and give overlapping items separate rows. */
+export function layoutAllDay(days, byDay, remByDay) {
+  const spans = new Map();
+  days.forEach((d, i) => {
+    for (const e of (byDay[d] || []).filter((e) => e.all_day)) {
+      const key = `${e.id}:${e._occ || ''}`;
+      if (!spans.has(key)) spans.set(key, { e, first: i, last: i });
+      else spans.get(key).last = i;
+    }
+  });
+  const lanes = [];
+  function reserve(first, last) {
+    let row = lanes.findIndex((used) => used.every((x) => x.last < first || x.first > last));
+    if (row === -1) { row = lanes.length; lanes.push([]); }
+    lanes[row].push({ first, last });
+    return row;
+  }
+  const bars = [...spans.values()].sort((a, b) => a.first - b.first || b.last - a.last)
+    .map((span) => ({ ...span, row: reserve(span.first, span.last) }));
+  const reminders = days.flatMap((d, i) => (remByDay[d] || []).map((t) => ({ t, day: i, row: reserve(i, i) })));
+  return { bars, reminders, rows: Math.max(1, lanes.length) };
+}
+
 /** Expand Mel OS repeating events (daily/weekly/monthly/yearly) into occurrences inside [from, to] (ISO dates). */
 function expand(events, from, to) {
   const out = [];
@@ -173,22 +196,31 @@ export default {
         return html`<button class="${d === anchor ? 'cur' : ''} ${d === t0 ? 'today' : ''}" data-act="goday" data-d="${d}"><span>${'MTWTFSS'[i]}</span><b>${x.getDate()}</b>${(byDay[d] || []).length ? html`<i></i>` : ''}</button>`; })}</div>`;
     }
 
+    function allDayBand() {
+      const { bars, reminders, rows } = layoutAllDay(days, byDay, remByDay);
+      return html`<div class="acal-ad" style="--ad-rows:${rows}">
+        <div class="g">all-day</div>
+        ${days.map((d, i) => html`<div class="adc ${isWeekend(d) ? 'we' : ''}" data-date="${d}" style="grid-column:${i + 2}"></div>`)}
+        ${bars.map(({ e, first, last, row }) => html`<div class="acal-adev ${selCls(e)}" draggable="${!roEv(e)}" data-ev="${e.id}" data-occ="${e._occ || ''}" data-date="${days[first]}"
+          style="grid-column:${first + 2}/${last + 3};grid-row:${row + 1};--ev:${dotOf(e)}"><span class="truncate">${e.title}</span></div>`)}
+        ${reminders.map(({ t, day, row }) => html`<div class="acal-ad-rem" style="grid-column:${day + 2};grid-row:${row + 1}">${remItem(t)}</div>`)}
+      </div>`;
+    }
+
     function timeGrid() {
       const now = new Date(), nowM = minsOf(now);
-      const showNow = days.includes(t0);
+      const nowDate = iso(now), showNow = days.includes(nowDate);
       return html`<div class="acal-grid ${view}" style="--n:${days.length}">
         ${narrow() && view === 'day' ? weekStrip() : ''}
         <div class="acal-dh"><div class="g"></div>${days.map((d) => { const x = parseDate(d); return html`<div class="dh ${d === t0 ? 'today' : ''} ${isWeekend(d) ? 'we' : ''}" data-act="goday" data-d="${d}">
           ${view === 'day' ? html`<span class="dw">${x.toLocaleDateString('en-CA', { weekday: 'long' })}</span>` : html`<span class="dw">${DOW3[x.getDay()]}</span><span class="dn">${x.getDate()}</span>`}</div>`; })}</div>
-        <div class="acal-ad"><div class="g">all-day</div>${days.map((d) => html`<div class="adc ${isWeekend(d) ? 'we' : ''}" data-date="${d}">
-          ${(byDay[d] || []).filter((e) => e.all_day).map((e) => html`<div class="acal-adev ${selCls(e)}" draggable="true" data-ev="${e.id}" data-occ="${e._occ || ''}" style="--ev:${dotOf(e)}"><span class="truncate">${e.title}</span></div>`)}
-          ${(remByDay[d] || []).map((t) => remItem(t))}</div>`)}</div>
+        ${allDayBand()}
         <div class="acal-scroll"><div class="acal-body" style="height:${24 * PX}px">
           <div class="g times">${[...Array(24)].map((_, h) => html`<span class="${showNow && Math.abs(nowM - h * 60) < 12 ? 'hide' : ''}" style="top:${h * PX}px">${h ? hourLabel(h) : ''}</span>`)}
-            ${showNow ? html`<span class="nowlbl" style="top:${(nowM / 60) * PX}px">${narrow() ? `${now.getHours() % 12 || 12}:${String(now.getMinutes()).padStart(2, '0')}` : tShort(now).replace(/(AM|PM)/, ' $1')}</span>` : ''}</div>
+            ${showNow ? html`<span class="nowlbl" title="Current time: ${tShort(now)}" style="top:${(nowM / 60) * PX}px">${now.getHours() % 12 || 12}:${String(now.getMinutes()).padStart(2, '0')}</span>` : ''}</div>
           ${days.map((d) => html`<div class="acal-col ${isWeekend(d) ? 'we' : ''} ${d === t0 ? 'today' : ''}" data-date="${d}">
             ${layoutDay((byDay[d] || []).filter((e) => !e.all_day), d).map(timedEvent)}
-            ${d === t0 ? html`<div class="nowline" style="top:${(nowM / 60) * PX}px"></div>` : ''}</div>`)}
+            ${showNow ? html`<div class="nowline ${d === nowDate ? 'active' : ''}" style="top:${(nowM / 60) * PX}px" aria-hidden="true"></div>` : ''}</div>`)}
         </div></div>
       </div>`;
     }
@@ -261,7 +293,7 @@ export default {
 
     /* ---------- draw ---------- */
     function draw() {
-      const sc = el.querySelector('.acal-scroll'); if (sc) S.scroll = sc.scrollTop;
+      const sc = el.querySelector('.acal-scroll'); if (sc && S.scroll != null) S.scroll = sc.scrollTop;
       render(el, page());
       const s2 = el.querySelector('.acal-scroll');
       if (s2) {
@@ -423,7 +455,7 @@ export default {
         if (a === 'view') return go(b.dataset.v, anchor);
         if (a === 'prev') return go(view, prev);
         if (a === 'next') return go(view, next);
-        if (a === 'today') { S.scroll = null; return go(view, today()); }
+        if (a === 'today') { S.scroll = null; return anchor === today() ? draw() : go(view, today()); }
         if (a === 'goday') return go(narrow() && view === 'month' && b.closest('.mc') ? 'month' : 'day', b.dataset.d);
         if (a === 'gomonth') return go('month', b.dataset.d);
         if (a === 'mini') { const [y, m] = S.mini.split('-').map(Number); S.mini = iso(new Date(y, m - 1 + Number(b.dataset.n), 1)).slice(0, 7); return draw(); }
@@ -569,14 +601,20 @@ export default {
     function onCancel() { drag?.ghost?.remove(); drag = null; el.classList.remove('dragging'); }
 
     /* ---------- HTML5 drag & drop: to-dos from the sidebar, all-day / month events between days ---------- */
+    const allDayCellAt = (x) => [...el.querySelectorAll('.acal-ad .adc')].find((cell) => {
+      const r = cell.getBoundingClientRect(); return x >= r.left && x < r.right;
+    });
     function onDragStart(e) {
       const t = e.target.closest?.('[data-todo]'), ev = e.target.closest?.('.acal-adev,.mev[data-ev]');
       if (t) e.dataTransfer.setData('text/plain', JSON.stringify({ k: 'todo', id: t.dataset.todo }));
-      else if (ev) { e.dataTransfer.setData('text/plain', JSON.stringify({ k: 'ev', id: ev.dataset.ev, from: ev.closest('[data-date]')?.dataset.date })); select(ev.dataset.ev); }
+      else if (ev) {
+        const from = ev.classList.contains('acal-adev') ? allDayCellAt(e.clientX)?.dataset.date || ev.dataset.date : ev.closest('[data-date]')?.dataset.date;
+        e.dataTransfer.setData('text/plain', JSON.stringify({ k: 'ev', id: ev.dataset.ev, from })); select(ev.dataset.ev);
+      }
       else return;
       e.dataTransfer.effectAllowed = 'move'; closePop();
     }
-    const dropTarget = (e) => e.target.closest?.('.acal-col,.adc,.mc');
+    const dropTarget = (e) => e.target.closest?.('.acal-ad') ? allDayCellAt(e.clientX) : e.target.closest?.('.acal-col,.mc');
     function onDragOver(e) { const t = dropTarget(e); if (!t) return; e.preventDefault(); el.querySelectorAll('.drop').forEach((x) => x !== t && x.classList.remove('drop')); t.classList.add('drop'); }
     function onDragLeave(e) { if (!el.contains(e.relatedTarget)) el.querySelectorAll('.drop').forEach((x) => x.classList.remove('drop')); }
     async function onDrop(e) {
