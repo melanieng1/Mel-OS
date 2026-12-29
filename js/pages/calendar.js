@@ -8,6 +8,9 @@ import { openPop, closePop, repositionPop, popFor, showMenu, closeMenu, blockRan
 
 const PX = 44; // px per hour
 const SNAP = 15; // minutes
+const WEEK_BUFFER = 14; // two weeks of dates on each side of the visible week
+const WEEK_DAYS = 7;
+const WEEK_TOTAL = WEEK_BUFFER * 2 + WEEK_DAYS;
 const DOW3 = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const APPLE_COLORS = [['#FF3B30', 'Red'], ['#FF9500', 'Orange'], ['#FFCC00', 'Yellow'], ['#34C759', 'Green'], ['#007AFF', 'Blue'], ['#AF52DE', 'Purple'], ['#A2845E', 'Brown']];
 const S = { sel: null, scroll: null, side: null, mini: null, undo: null, slot: null };
@@ -94,7 +97,7 @@ export default {
     const { db, query, navigate } = ctx;
     const narrow = () => innerWidth < 760;
     const view = ['day', 'week', 'month', 'year'].includes(query.get('view')) ? query.get('view') : (narrow() ? 'day' : 'week');
-    const anchor = /^\d{4}-\d{2}-\d{2}$/.test(query.get('date') || '') ? query.get('date') : today();
+    let anchor = /^\d{4}-\d{2}-\d{2}$/.test(query.get('date') || '') ? query.get('date') : today();
     const go = (v = view, d = anchor) => navigate(`calendar?view=${v}&date=${d}`);
     if (S.side === null) S.side = !narrow() && (await db.setting('calendar.sidebar', true)) !== false;
     if (!S.mini || query.get('date')) S.mini = anchor.slice(0, 7);
@@ -113,16 +116,45 @@ export default {
     /* ---------- range ---------- */
     const A = parseDate(anchor), t0 = today();
     let days = [], from, to, prev, next, title;
+    let weekOffset = WEEK_BUFFER, weekShown = WEEK_DAYS, weekWidth = 0;
+    let weekScroll = null, weekObserver = null, weekTimer = null;
+    let weekFocus = anchor, htmlDragging = false;
+
+    function setWeekRange(first) {
+      const base = addDays(parseDate(first), -WEEK_BUFFER);
+      days = Array.from({ length: WEEK_TOTAL }, (_, i) => iso(addDays(base, i)));
+      from = days[0]; to = days[days.length - 1];
+      weekOffset = WEEK_BUFFER;
+      updateWeekRange();
+    }
+    function visibleWeekDays() {
+      // Account for partially visible days without treating the buffer as visible.
+      return days.slice(Math.floor(weekOffset + .001), Math.ceil(weekOffset + weekShown - .001));
+    }
+    function updateWeekRange() {
+      const shown = visibleWeekDays();
+      const s = parseDate(shown[0]), e = parseDate(shown[shown.length - 1]);
+      weekFocus = days[Math.min(days.length - 1, Math.round(weekOffset))];
+      prev = iso(addDays(parseDate(weekFocus), -WEEK_DAYS));
+      next = iso(addDays(parseDate(weekFocus), WEEK_DAYS));
+      title = s.getFullYear() !== e.getFullYear()
+        ? html`<b>${MONTHS[s.getMonth()].slice(0, 3)} ${s.getFullYear()} – ${MONTHS[e.getMonth()].slice(0, 3)} ${e.getFullYear()}</b>`
+        : s.getMonth() === e.getMonth() ? html`<b>${MONTHS[s.getMonth()]}</b> ${s.getFullYear()}`
+        : html`<b>${MONTHS[s.getMonth()].slice(0, 3)} – ${MONTHS[e.getMonth()].slice(0, 3)}</b> ${e.getFullYear()}`;
+    }
+    const focusDate = () => view === 'week' ? (visibleWeekDays().includes(anchor) ? anchor : weekFocus) : anchor;
+    const goRange = (d) => view === 'week' ? navigate(`calendar?view=week&date=${d}&start=${d}`) : go(view, d);
+    function rememberWeek() {
+      // Replace the URL without navigating or refetching data during a gesture.
+      if (location.hash.startsWith('#/calendar')) history.replaceState(history.state, '', `#/calendar?view=week&date=${anchor}&start=${weekFocus}`);
+    }
     if (view === 'day') {
       days = [anchor]; from = to = anchor; prev = iso(addDays(A, -1)); next = iso(addDays(A, 1));
       title = narrow() ? html`<b>${MONTHS[A.getMonth()]}</b> ${A.getFullYear()}`
         : html`<b>${MONTHS[A.getMonth()]} ${A.getDate()},</b> ${A.getFullYear()}<small>${A.toLocaleDateString('en-CA', { weekday: 'long' })}</small>`;
     } else if (view === 'week') {
-      const s = startOfWeek(A); days = [...Array(7)].map((_, i) => iso(addDays(s, i))); from = days[0]; to = days[6];
-      prev = iso(addDays(A, -7)); next = iso(addDays(A, 7));
-      const e = addDays(s, 6);
-      title = s.getMonth() === e.getMonth() ? html`<b>${MONTHS[s.getMonth()]}</b> ${s.getFullYear()}`
-        : html`<b>${MONTHS[s.getMonth()].slice(0, 3)} – ${MONTHS[e.getMonth()].slice(0, 3)}</b> ${e.getFullYear()}`;
+      const start = query.get('start');
+      setWeekRange(/^\d{4}-\d{2}-\d{2}$/.test(start || '') ? start : iso(startOfWeek(A)));
     } else if (view === 'month') {
       const first = new Date(A.getFullYear(), A.getMonth(), 1), last = new Date(A.getFullYear(), A.getMonth() + 1, 0);
       const s = startOfWeek(first); const n = Math.ceil((((first.getDay() + 6) % 7) + last.getDate()) / 7) * 7;
@@ -160,7 +192,7 @@ export default {
           ${cells.map((d) => {
             const out = +d.slice(5, 7) - 1 !== m;
             const n = heat && !out ? (byDay[d] || []).length : 0; // only shade the month's own days
-            return html`<button class="md ${out ? 'out' : ''} ${d === t0 ? 'today' : ''} ${!big && d === anchor ? 'cur' : ''} ${n ? 'h' + Math.min(4, n) : ''}" data-act="goday" data-d="${d}" ${out && big ? raw('tabindex="-1"') : ''}>${out && big ? '' : +d.slice(8)}</button>`;
+            return html`<button class="md ${out ? 'out' : ''} ${d === t0 ? 'today' : ''} ${!big && d === focusDate() ? 'cur' : ''} ${n ? 'h' + Math.min(4, n) : ''}" data-act="goday" data-d="${d}" ${out && big ? raw('tabindex="-1"') : ''}>${out && big ? '' : +d.slice(8)}</button>`;
           })}</div></div>`;
     }
 
@@ -202,7 +234,7 @@ export default {
         <div class="g">all-day</div>
         ${days.map((d, i) => html`<div class="adc ${isWeekend(d) ? 'we' : ''}" data-date="${d}" style="grid-column:${i + 2}"></div>`)}
         ${bars.map(({ e, first, last, row }) => html`<div class="acal-adev ${selCls(e)}" draggable="${!roEv(e)}" data-ev="${e.id}" data-occ="${e._occ || ''}" data-date="${days[first]}"
-          style="grid-column:${first + 2}/${last + 3};grid-row:${row + 1};--ev:${dotOf(e)}"><span class="truncate">${e.title}</span></div>`)}
+          style="grid-column:${first + 2}/${last + 3};grid-row:${row + 1};--ev:${dotOf(e)}"><span class="adlabel"><span class="truncate">${e.title}</span></span></div>`)}
         ${reminders.map(({ t, day, row }) => html`<div class="acal-ad-rem" style="grid-column:${day + 2};grid-row:${row + 1}">${remItem(t)}</div>`)}
       </div>`;
     }
@@ -210,18 +242,20 @@ export default {
     function timeGrid() {
       const now = new Date(), nowM = minsOf(now);
       const nowDate = iso(now), showNow = days.includes(nowDate);
-      return html`<div class="acal-grid ${view}" style="--n:${days.length}">
-        ${narrow() && view === 'day' ? weekStrip() : ''}
-        <div class="acal-dh"><div class="g"></div>${days.map((d) => { const x = parseDate(d); return html`<div class="dh ${d === t0 ? 'today' : ''} ${isWeekend(d) ? 'we' : ''}" data-act="goday" data-d="${d}">
+      const header = html`<div class="acal-dh"><div class="g"></div>${days.map((d) => { const x = parseDate(d); return html`<div class="dh ${d === t0 ? 'today' : ''} ${isWeekend(d) ? 'we' : ''}" data-act="goday" data-d="${d}">
           ${view === 'day' ? html`<span class="dw">${x.toLocaleDateString('en-CA', { weekday: 'long' })}</span>` : html`<span class="dw">${DOW3[x.getDay()]}</span><span class="dn">${x.getDate()}</span>`}</div>`; })}</div>
-        ${allDayBand()}
-        <div class="acal-scroll"><div class="acal-body" style="height:${24 * PX}px">
+        ${allDayBand()}`;
+      const body = html`<div class="acal-body" style="height:${24 * PX}px">
           <div class="g times">${[...Array(24)].map((_, h) => html`<span class="${showNow && Math.abs(nowM - h * 60) < 12 ? 'hide' : ''}" style="top:${h * PX}px">${h ? hourLabel(h) : ''}</span>`)}
             ${showNow ? html`<span class="nowlbl" title="Current time: ${tShort(now)}" style="top:${(nowM / 60) * PX}px">${now.getHours() % 12 || 12}:${String(now.getMinutes()).padStart(2, '0')}</span>` : ''}</div>
           ${days.map((d) => html`<div class="acal-col ${isWeekend(d) ? 'we' : ''} ${d === t0 ? 'today' : ''}" data-date="${d}">
             ${layoutDay((byDay[d] || []).filter((e) => !e.all_day), d).map(timedEvent)}
             ${showNow ? html`<div class="nowline ${d === nowDate ? 'active' : ''}" style="top:${(nowM / 60) * PX}px" aria-hidden="true"></div>` : ''}</div>`)}
-        </div></div>
+        </div>`;
+      return html`<div class="acal-grid ${view}" style="--n:${days.length}">
+        ${view === 'week'
+          ? html`<div class="acal-scroll acal-week-scroll"><div class="acal-week-pin">${header}</div>${body}</div>`
+          : html`${narrow() ? weekStrip() : ''}${header}<div class="acal-scroll">${body}</div>`}
       </div>`;
     }
 
@@ -292,15 +326,93 @@ export default {
     }
 
     /* ---------- draw ---------- */
+    function refreshWeekDisplay() {
+      updateWeekRange();
+      const h = el.querySelector('.acal-head h1');
+      if (h && h.innerHTML !== String(title)) h.innerHTML = String(title);
+      weekScroll?.classList.toggle('show-now', visibleWeekDays().includes(today()));
+    }
+    function resizeWeek() {
+      if (!weekScroll?.isConnected) return;
+      const gutter = weekScroll.querySelector('.times').offsetWidth;
+      const available = weekScroll.clientWidth - gutter;
+      if (available <= 0) return;
+      const width = Math.max(narrow() ? 84 : 1, available / WEEK_DAYS);
+      const shown = available / width;
+      if (Math.abs(width - weekWidth) < .01) {
+        if (Math.abs(shown - weekShown) >= .001) { weekShown = shown; refreshWeekDisplay(); }
+        return;
+      }
+      weekWidth = width;
+      weekShown = shown;
+      weekScroll.style.setProperty('--week-day', `${width}px`);
+      weekScroll.scrollLeft = weekOffset * width;
+      refreshWeekDisplay();
+    }
+    function settleWeek() {
+      weekTimer = null;
+      if (!weekScroll?.isConnected) return;
+      if (drag || htmlDragging || popFor()) { weekTimer = setTimeout(settleWeek, 180); return; }
+      anchor = weekFocus;
+      rememberWeek();
+      // Keep plenty of room for the next swipe. Rebase only after scrolling ends,
+      // retaining the fractional day position and the vertical time position.
+      if (weekOffset < 7 || weekOffset > WEEK_TOTAL - weekShown - 7) {
+        const i = Math.round(weekOffset), fraction = weekOffset - i;
+        setWeekRange(days[i]);
+        weekOffset += fraction;
+        updateWeekRange();
+        draw();
+      }
+      // The mini month follows the visible dates after a horizontal swipe.
+      const ym = weekFocus.slice(0, 7);
+      if (S.mini !== ym) { S.mini = ym; index(); }
+      const miniWrap = el.querySelector('.acal-side .mini-wrap');
+      if (miniWrap) miniWrap.innerHTML = String(mini(S.mini, { nav: true }));
+    }
+    function onWeekScroll() {
+      if (!weekWidth || !weekScroll?.isConnected) return;
+      const offset = Math.max(0, weekScroll.scrollLeft / weekWidth);
+      if (Math.abs(offset - weekOffset) < .01) return; // vertical scroll only
+      weekOffset = offset;
+      refreshWeekDisplay();
+      closeMenu();
+      if (popFor()) closePop();
+      clearTimeout(weekTimer);
+      weekTimer = setTimeout(settleWeek, 180);
+    }
+    function detachWeek() {
+      clearTimeout(weekTimer); weekTimer = null;
+      weekObserver?.disconnect(); weekObserver = null;
+      weekScroll?.removeEventListener('scroll', onWeekScroll);
+      weekScroll = null; weekWidth = 0;
+    }
     function draw() {
       const sc = el.querySelector('.acal-scroll'); if (sc && S.scroll != null) S.scroll = sc.scrollTop;
+      detachWeek();
       render(el, page());
       const s2 = el.querySelector('.acal-scroll');
       if (s2) {
-        if (S.scroll == null) { const now = new Date(); S.scroll = days.includes(t0) ? Math.max(0, (now.getHours() - 2) * PX) : 7.5 * PX; }
+        if (view === 'week') {
+          weekScroll = s2;
+          resizeWeek();
+          weekScroll.addEventListener('scroll', onWeekScroll, { passive: true });
+          weekObserver = new ResizeObserver(resizeWeek);
+          weekObserver.observe(weekScroll);
+        }
+        if (S.scroll == null) { const now = new Date(); S.scroll = (view === 'week' ? visibleWeekDays() : days).includes(t0) ? Math.max(0, (now.getHours() - 2) * PX) : 7.5 * PX; }
         s2.scrollTop = S.scroll;
       }
       repositionPop();
+    }
+    function goToday() {
+      S.scroll = null;
+      if (view !== 'week') return anchor === today() ? draw() : go(view, today());
+      closePop(); closeMenu();
+      anchor = today();
+      S.mini = anchor.slice(0, 7);
+      setWeekRange(iso(startOfWeek(parseDate(anchor))));
+      rememberWeek(); draw();
     }
     async function reload() { await load(); draw(); }
 
@@ -312,7 +424,20 @@ export default {
       const info = el.querySelector('.acal-dayinfo');
       if (info) { const tmp = document.createElement('div'); tmp.innerHTML = String(dayInfo()); info.replaceWith(tmp.firstElementChild); }
     }
-    const findEl = (id, occ) => el.querySelector(`[data-ev="${id}"][data-occ="${occ || ''}"]`) || el.querySelector(`[data-ev="${id}"]`);
+    function findEl(id, occ) {
+      const all = [...el.querySelectorAll(`[data-ev="${id}"]`)];
+      const exact = all.filter((x) => x.dataset.occ === (occ || ''));
+      const candidates = exact.length ? exact : all;
+      if (weekScroll) {
+        const r = weekScroll.getBoundingClientRect(), left = r.left + weekScroll.querySelector('.times').offsetWidth;
+        const visible = candidates.find((x) => {
+          const b = x.getBoundingClientRect();
+          return b.right > left && b.left < r.left + weekScroll.clientWidth;
+        });
+        if (visible) return visible;
+      }
+      return candidates[0];
+    }
 
     function openEvent(id, occ = '', isNew = false) {
       const master = events.find((x) => x.id === id); if (!master) return;
@@ -452,16 +577,16 @@ export default {
       const b = e.target.closest('[data-act]');
       if (b && el.contains(b)) {
         const a = b.dataset.act;
-        if (a === 'view') return go(b.dataset.v, anchor);
-        if (a === 'prev') return go(view, prev);
-        if (a === 'next') return go(view, next);
-        if (a === 'today') { S.scroll = null; return anchor === today() ? draw() : go(view, today()); }
+        if (a === 'view') return b.dataset.v === view ? undefined : go(b.dataset.v, focusDate());
+        if (a === 'prev') return goRange(prev);
+        if (a === 'next') return goRange(next);
+        if (a === 'today') return goToday();
         if (a === 'goday') return go(narrow() && view === 'month' && b.closest('.mc') ? 'month' : 'day', b.dataset.d);
         if (a === 'gomonth') return go('month', b.dataset.d);
         if (a === 'mini') { const [y, m] = S.mini.split('-').map(Number); S.mini = iso(new Date(y, m - 1 + Number(b.dataset.n), 1)).slice(0, 7); return draw(); }
         if (a === 'side') { S.side = !S.side; if (!narrow()) db.setSetting('calendar.sidebar', S.side); return draw(); }
         if (a === 'new') {
-          const now = new Date(); const date = view === 'month' || view === 'year' ? anchor : (days.includes(t0) ? t0 : days[0]);
+          const now = new Date(); const date = view === 'month' || view === 'year' ? anchor : ((view === 'week' ? visibleWeekDays() : days).includes(t0) ? t0 : focusDate());
           const start = date === t0 ? Math.min(22 * 60, (now.getHours() + 1) * 60) : 9 * 60;
           return createEvent({ date, a: start, b: start + 60, allDay: false });
         }
@@ -523,18 +648,23 @@ export default {
         showMenu(e.clientX, e.clientY, [{ label: 'New Event', act: 'new' }, { label: 'New All-Day Event', act: 'allday' }, '-', { label: 'Go to Today', act: 'today' }], (it) => {
           if (it.act === 'new') createEvent({ date: col.dataset.date, a: m, b: m + 60 });
           else if (it.act === 'allday') createEvent({ date: col.dataset.date, allDay: true });
-          else go(view, today());
+          else goToday();
         });
       } else {
         showMenu(e.clientX, e.clientY, [{ label: 'New All-Day Event', act: 'allday' }, { label: 'Go to Today', act: 'today' }], (it) => {
-          if (it.act === 'allday') createEvent({ date: cell.dataset.date, allDay: true }); else go(view, today());
+          if (it.act === 'allday') createEvent({ date: cell.dataset.date, allDay: true }); else goToday();
         });
       }
     }
 
     /* ---------- pointer: drag to create / move / resize on the time grid ---------- */
     let drag = null;
-    const colAt = (x) => [...el.querySelectorAll('.acal-col')].find((c) => { const r = c.getBoundingClientRect(); return x >= r.left && x < r.right; });
+    function inWeekDates(x) {
+      if (!weekScroll) return true;
+      const r = weekScroll.getBoundingClientRect(), gutter = weekScroll.querySelector('.times').offsetWidth;
+      return x >= r.left + gutter && x < r.left + weekScroll.clientWidth;
+    }
+    const colAt = (x) => inWeekDates(x) && [...el.querySelectorAll('.acal-col')].find((c) => { const r = c.getBoundingClientRect(); return x >= r.left && x < r.right; });
     function onDown(e) {
       if (e.button !== 0) return;
       const col = e.target.closest('.acal-col'); if (!col) return;
@@ -601,7 +731,7 @@ export default {
     function onCancel() { drag?.ghost?.remove(); drag = null; el.classList.remove('dragging'); }
 
     /* ---------- HTML5 drag & drop: to-dos from the sidebar, all-day / month events between days ---------- */
-    const allDayCellAt = (x) => [...el.querySelectorAll('.acal-ad .adc')].find((cell) => {
+    const allDayCellAt = (x) => inWeekDates(x) && [...el.querySelectorAll('.acal-ad .adc')].find((cell) => {
       const r = cell.getBoundingClientRect(); return x >= r.left && x < r.right;
     });
     function onDragStart(e) {
@@ -612,12 +742,14 @@ export default {
         e.dataTransfer.setData('text/plain', JSON.stringify({ k: 'ev', id: ev.dataset.ev, from })); select(ev.dataset.ev);
       }
       else return;
+      htmlDragging = true;
       e.dataTransfer.effectAllowed = 'move'; closePop();
     }
     const dropTarget = (e) => e.target.closest?.('.acal-ad') ? allDayCellAt(e.clientX) : e.target.closest?.('.acal-col,.mc');
     function onDragOver(e) { const t = dropTarget(e); if (!t) return; e.preventDefault(); el.querySelectorAll('.drop').forEach((x) => x !== t && x.classList.remove('drop')); t.classList.add('drop'); }
     function onDragLeave(e) { if (!el.contains(e.relatedTarget)) el.querySelectorAll('.drop').forEach((x) => x.classList.remove('drop')); }
     async function onDrop(e) {
+      htmlDragging = false;
       const t = dropTarget(e); el.querySelectorAll('.drop').forEach((x) => x.classList.remove('drop')); if (!t) return;
       e.preventDefault();
       let p; try { p = JSON.parse(e.dataTransfer.getData('text/plain')); } catch { return; }
@@ -639,18 +771,18 @@ export default {
       else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && S.undo) { e.preventDefault(); undo(); }
       else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i' && S.sel) { e.preventDefault(); openEvent(S.sel); }
       else if (e.key === 'Enter' && S.sel && !popFor()) { e.preventDefault(); openEvent(S.sel); }
-      else if (e.key === 'ArrowLeft' && !e.metaKey && !popFor()) go(view, prev);
-      else if (e.key === 'ArrowRight' && !e.metaKey && !popFor()) go(view, next);
+      else if (e.key === 'ArrowLeft' && !e.metaKey && !popFor()) goRange(prev);
+      else if (e.key === 'ArrowRight' && !e.metaKey && !popFor()) goRange(next);
     }
 
     draw();
     const L = [['click', onClick], ['dblclick', onDbl], ['contextmenu', onContext], ['pointerdown', onDown], ['pointermove', onMove], ['pointerup', onUp],
-      ['pointercancel', onCancel], ['dragstart', onDragStart], ['dragover', onDragOver], ['dragleave', onDragLeave], ['drop', onDrop]];
+      ['pointercancel', onCancel], ['dragstart', onDragStart], ['dragend', () => { htmlDragging = false; }], ['dragover', onDragOver], ['dragleave', onDragLeave], ['drop', onDrop]];
     L.forEach(([t, f]) => el.addEventListener(t, f));
     document.addEventListener('keydown', onKey);
-    const tick = setInterval(() => { if (days.includes(today()) && !drag && !popFor()) draw(); }, 60e3);
+    const tick = setInterval(() => { if (days.includes(today()) && !drag && !htmlDragging && !weekTimer && !popFor()) draw(); }, 60e3);
     return () => {
-      closePop(); closeMenu(); clearInterval(tick);
+      detachWeek(); closePop(); closeMenu(); clearInterval(tick);
       L.forEach(([t, f]) => el.removeEventListener(t, f));
       document.removeEventListener('keydown', onKey);
     };

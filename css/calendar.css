@@ -83,7 +83,8 @@
 .adc { grid-row: 1 / -1; border-left: 1px solid var(--hair2); min-width: 0; }
 .adc.we, .acal-col.we { background: var(--wk); }
 .acal-adev { position: relative; z-index: 1; display: flex; align-items: center; gap: 5px; min-width: 0; margin: 2px 3px; font-size: 11.5px; font-weight: 600; padding: 2px 6px; border-radius: 6px; background: color-mix(in srgb, var(--ev) 25%, white); color: color-mix(in srgb, var(--ev) 45%, #1C1C22); cursor: default; }
-.acal-adev::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ev); flex: none; }
+.acal-adev .adlabel { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
+.acal-adev .adlabel::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ev); flex: none; }
 .acal-adev .truncate { min-width: 0; }
 .acal-adev.sel { background: color-mix(in srgb, var(--ev) 34%, white); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ev) 45%, white); }
 .acal-ad-rem { position: relative; z-index: 1; align-self: center; min-width: 0; margin: 0 2px; }
@@ -98,6 +99,37 @@
 .acal-body .times span { position: absolute; right: 8px; transform: translateY(-50%); font-size: 10.5px; color: var(--ink3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .acal-body .times span.hide { visibility: hidden; }
 .acal-body .times .nowlbl { background: #C63840; color: #fff; font-weight: 600; padding: 2px 5px; border-radius: 6px; z-index: 7; visibility: visible; }
+
+/* One native scroll surface keeps every date row aligned and preserves trackpad momentum. */
+.acal-week-scroll {
+  --week-gutter: 58px;
+  --week-day: 100px;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  overflow-anchor: none;
+  padding: 0;
+  scrollbar-width: thin;
+}
+.acal-week-scroll .acal-week-pin, .acal-week-scroll .acal-body {
+  width: calc(var(--week-gutter) + var(--n) * var(--week-day));
+}
+.acal-week-scroll .acal-dh, .acal-week-scroll .acal-ad, .acal-week-scroll .acal-body {
+  grid-template-columns: var(--week-gutter) repeat(var(--n), var(--week-day));
+  padding-right: 0;
+}
+.acal-week-scroll .acal-week-pin { position: sticky; top: 0; z-index: 10; background: #fff; }
+.acal-week-scroll .acal-body { margin-top: 8px; }
+.acal-week-scroll .acal-adev .adlabel { position: sticky; left: calc(var(--week-gutter) + 5px); }
+.acal-week-scroll .acal-dh .g, .acal-week-scroll .acal-ad .g, .acal-week-scroll .acal-body .times {
+  position: sticky;
+  left: 0;
+  z-index: 8;
+  background: #fff;
+}
+.acal-week-scroll:not(.show-now) .nowline, .acal-week-scroll:not(.show-now) .nowlbl { display: none; }
+.acal-week-scroll:not(.show-now) .times span.hide { visibility: visible; }
+.acal-week-scroll .acal-col { touch-action: pan-x pan-y; }
+
 .acal-col { position: relative; border-left: 1px solid var(--hair2); background-image: repeating-linear-gradient(to bottom, var(--hair2) 0 1px, transparent 1px 44px); touch-action: pan-y; }
 .acal-col.we { background-image: repeating-linear-gradient(to bottom, var(--hair2) 0 1px, transparent 1px 44px); }
 .nowline { position: absolute; left: -1px; right: 0; height: 1px; background: rgba(232,69,60,.20); z-index: 6; pointer-events: none; }
@@ -239,8 +271,7 @@
   .acal-side { position: absolute; z-index: 30; top: 46px; bottom: 0; left: 0; width: 250px; box-shadow: 10px 0 30px rgba(0,0,0,.12); background: rgba(248,247,245,.98); }
   .acal-win { position: relative; }
   .acal-dh, .acal-ad, .acal-body { grid-template-columns: 46px repeat(var(--n), minmax(0, 1fr)); }
-  .acal-grid.week { overflow-x: auto; }
-  .acal-grid.week > * { min-width: 640px; }
+  .acal-week-scroll { --week-gutter: 46px; }
   .acal-year { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px 12px 20px; gap: 16px; }
   .mini.big .md { width: 20px; height: 20px; font-size: 10px; }
   .acal-ev { font-size: 12px; }
