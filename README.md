@@ -8,14 +8,8 @@ Mel OS is a private "second brain" web app: thoughts, to-dos, habits, money, hea
 
 ---
 
-## Try it now (demo mode, 1 minute)
-
-```sh
-cd ~/Desktop/MelOS
-python3 -m http.server 8000
-```
-
-Open <http://localhost:8000>. With `config.js` left empty, Mel OS runs in **demo mode**: sample data, stored only in that browser, with no login. Nothing leaves your computer.
+## Try it now
+Your site is live at https://melanieng1.github.io/Mel-OS/
 
 ---
 
