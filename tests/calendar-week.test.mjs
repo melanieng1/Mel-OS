@@ -24,13 +24,25 @@ class ScrollSurface {
     this.scrollLeft = 0; this.scrollTop = 0;
     this.clientWidth = 758; this.isConnected = true;
     this.listeners = new Map();
-    this.style = { setProperty: (_key, value) => { this.dayWidth = parseFloat(value); } };
+    this.listenerOptions = new Map();
+    this.style = { setProperty: (key, value) => {
+      if (key === '--week-day') this.dayWidth = parseFloat(value);
+      if (key === '--week-track-width') this.scrollWidth = parseFloat(value);
+    } };
     this.classes = new Set();
     this.classList = { toggle: (name, on) => { if (on) this.classes.add(name); else this.classes.delete(name); } };
   }
   querySelector() { return { offsetWidth: 58 }; }
-  addEventListener(type, fn) { this.listeners.set(type, fn); }
-  removeEventListener(type) { this.listeners.delete(type); }
+  addEventListener(type, fn, options) { this.listeners.set(type, fn); this.listenerOptions.set(type, options); }
+  removeEventListener(type) { this.listeners.delete(type); this.listenerOptions.delete(type); }
+  wheel(deltaX, deltaY = 0, extra = {}) {
+    const event = {
+      deltaX, deltaY, deltaMode: 0, cancelable: true, defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; }, ...extra
+    };
+    this.listeners.get('wheel')?.(event);
+    return event.defaultPrevented;
+  }
   scrollToDay(offset) { this.scrollLeft = offset * this.dayWidth; this.listeners.get('scroll')?.(); }
 }
 
@@ -81,6 +93,8 @@ test('week buffer, native scroll state, rebase, resizing and navigation', async 
     assert.equal(root.firstDate(), '2026-12-28');
     assert.equal(root.scroll.dayWidth, 100);
     assert.equal(root.scroll.scrollLeft, 1400);
+    assert.equal(root.scroll.scrollWidth, 3558);
+    assert.equal(root.scroll.listenerOptions.get('wheel').passive, false);
     assert.match(root.markup, /acal-week-pin/);
     assert.match(root.markup, /Earlier event/);
     assert.match(root.markup, /grid-column:12\/19;grid-row:1;--ev:#AF52DE/);
@@ -89,8 +103,27 @@ test('week buffer, native scroll state, rebase, resizing and navigation', async 
     original.listeners.get('scroll')();
     assert.equal(root.firstDate(), '2026-12-28');
 
+    // Real wheel input, not a manually changed scroll position, moves the
+    // calendar by each gesture delta without changing the scroll surface.
+    assert.equal(original.wheel(0, 80), false);
+    assert.equal(original.wheel(100, 0, { ctrlKey: true }), false);
+    assert.equal(original.wheel(100, 0, { cancelable: false }), false);
+    assert.equal(original.scrollLeft, 1400);
+    for (const dx of [100, 200, 250, 150]) assert.equal(original.wheel(dx, 4), true);
+    assert.equal(original.scrollLeft, 2100);
+    assert.equal(root.firstDate(), '2027-01-04');
+    for (const dx of [-100, -200, -250, -150]) assert.equal(original.wheel(dx, 4), true);
+    assert.equal(original.scrollLeft, 1400);
+    assert.equal(root.firstDate(), '2026-12-28');
+    assert.equal(original.wheel(1, 100), false);
+    assert.equal(original.wheel(0, 1, { shiftKey: true, deltaMode: 1 }), true);
+    assert.equal(original.scrollLeft, 1416);
+    assert.equal(original.wheel(-1, 0, { deltaMode: 1 }), true);
+    assert.equal(original.scrollLeft, 1400);
+
     // A swipe can move a fraction of a day with no redraw or route change.
-    original.scrollToDay(11.5);
+    for (const dx of [-40, -80, -90, -40]) assert.equal(original.wheel(dx, 2), true);
+    assert.equal(original.scrollLeft, 1150);
     assert.equal(root.scroll, original);
     assert.equal(root.scroll.scrollTop, 360);
     assert.match(root.heading.innerHTML, /Dec 2026.*Jan 2027/);
@@ -111,6 +144,7 @@ test('week buffer, native scroll state, rebase, resizing and navigation', async 
     assert.equal(root.scroll.scrollLeft, 1425);
     assert.equal(root.scroll.scrollTop, 360);
     assert.equal(original.listeners.has('scroll'), false);
+    assert.equal(original.listeners.has('wheel'), false);
 
     // Resizing preserves the fractional day position.
     root.scroll.clientWidth = 898;
@@ -130,6 +164,7 @@ test('week buffer, native scroll state, rebase, resizing and navigation', async 
   }
   assert.equal(observer, null);
   assert.equal(root.scroll.listeners.has('scroll'), false);
+  assert.equal(root.scroll.listeners.has('wheel'), false);
 
   // The other calendar views don't use the wide week scroll surface.
   const day = new CalendarRoot();
@@ -140,6 +175,7 @@ test('week buffer, native scroll state, rebase, resizing and navigation', async 
     assert.equal(day.dates().length, 1);
     assert.doesNotMatch(day.markup, /acal-week-pin/);
     assert.equal(day.scroll.listeners.has('scroll'), false);
+    assert.equal(day.scroll.listeners.has('wheel'), false);
   } finally {
     stopDay();
   }

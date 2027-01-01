@@ -100,18 +100,26 @@
 .acal-body .times span.hide { visibility: hidden; }
 .acal-body .times .nowlbl { background: #C63840; color: #fff; font-weight: 600; padding: 2px 5px; border-radius: 6px; z-index: 7; visibility: visible; }
 
-/* One native scroll surface keeps every date row aligned and preserves trackpad momentum. */
+/* One scroll surface keeps every date row aligned during horizontal trackpad movement. */
+.acal-grid.week { overflow: hidden; }
 .acal-week-scroll {
   --week-gutter: 58px;
   --week-day: 100px;
-  overflow: auto;
-  overscroll-behavior-x: contain;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: auto;
+  overscroll-behavior-x: none;
   overflow-anchor: none;
+  scroll-behavior: auto;
+  -webkit-overflow-scrolling: touch;
   padding: 0;
   scrollbar-width: thin;
 }
 .acal-week-scroll .acal-week-pin, .acal-week-scroll .acal-body {
-  width: calc(var(--week-gutter) + var(--n) * var(--week-day));
+  width: var(--week-track-width, calc(var(--week-gutter) + var(--n) * var(--week-day)));
+  min-width: var(--week-track-width, calc(var(--week-gutter) + var(--n) * var(--week-day)));
 }
 .acal-week-scroll .acal-dh, .acal-week-scroll .acal-ad, .acal-week-scroll .acal-body {
   grid-template-columns: var(--week-gutter) repeat(var(--n), var(--week-day));
