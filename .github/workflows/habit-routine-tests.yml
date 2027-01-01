@@ -5,9 +5,13 @@ on:
     paths:
       - 'js/pages/habits.js'
       - 'js/pages/c-routine.js'
+      - 'js/pages/c-habit-layout.js'
+      - 'js/store.js'
+      - 'supabase/migrations/0008_habit_delete.sql'
       - 'js/pages/c-util.js'
       - 'css/c.css'
       - 'tests/habit-routines*'
+      - 'tests/habit-widgets*'
       - '.github/workflows/habit-routine-tests.yml'
 permissions:
   contents: read
@@ -20,7 +24,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node --test tests/habit-routines.test.mjs
+      - run: node --test tests/habit-routines.test.mjs tests/habit-widgets.test.mjs
       - run: npm install --no-save --no-package-lock playwright@1.62.1
       - run: npx playwright install --with-deps chromium webkit
       - run: node --test tests/habit-routines.browser.mjs

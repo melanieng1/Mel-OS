@@ -10,6 +10,7 @@
 //   db.update(table, id, patch)      -> updated row
 //   db.upsertBy(table, keyFields, obj) -> insert or update the row matching keyFields
 //   db.remove(table, id)
+//   db.deleteHabit(id)              -> remove habit, logs and goal links together
 //   db.on(table | '*', cb)           -> unsubscribe fn; cb(table) after any change
 //   db.setting(key, fallback) / db.setSetting(key, value)
 //   db.fn(name, body)                -> call a Supabase Edge Function (throws in local mode)
@@ -250,6 +251,21 @@ export const db = {
     const before = MODE === 'supabase' && FILE_COLS[t] ? await A.get(t, id).catch(() => null) : null;
     await A.remove(t, id); emit(t);
     if (before) queueTrash(fileRefs(t, before), GRACE.dropped);
+  },
+  async deleteHabit(id) {
+    if (MODE === 'supabase') {
+      const c = await client();
+      const { error } = await c.rpc('delete_habit', { p_habit_id: id });
+      if (error) throw error;
+    } else {
+      const habits = local.read('habits');
+      if (!habits.some((h) => h.id === id)) throw new Error('Habit not found');
+      local.write('habit_logs', local.read('habit_logs').filter((l) => l.habit_id !== id));
+      local.write('goals', local.read('goals').map((g) => (g.linked_habit_ids || []).includes(id)
+        ? { ...g, linked_habit_ids: g.linked_habit_ids.filter((hid) => hid !== id), updated_at: now() } : g));
+      local.write('habits', habits.filter((h) => h.id !== id));
+    }
+    for (const table of ['habit_logs', 'goals', 'habits']) emit(table);
   },
   async upsertBy(t, keys, obj) {
     const where = Object.fromEntries(keys.map((k) => [k, obj[k]]));
