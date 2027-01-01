@@ -118,6 +118,7 @@ export default {
     let days = [], from, to, prev, next, title;
     let weekOffset = WEEK_BUFFER, weekShown = WEEK_DAYS, weekWidth = 0;
     let weekScroll = null, weekObserver = null, weekTimer = null;
+    let lastHorizontalWheel = -Infinity, wheelRemainder = 0;
     let weekFocus = anchor, htmlDragging = false;
 
     function setWeekRange(first) {
@@ -346,6 +347,9 @@ export default {
       weekWidth = width;
       weekShown = shown;
       weekScroll.style.setProperty('--week-day', `${width}px`);
+      // Give WebKit and Chromium a real pixel-sized scroll track, even when
+      // the calendar is inside nested flex layouts.
+      weekScroll.style.setProperty('--week-track-width', `${gutter + WEEK_TOTAL * width}px`);
       weekScroll.scrollLeft = weekOffset * width;
       refreshWeekDisplay();
     }
@@ -381,11 +385,42 @@ export default {
       clearTimeout(weekTimer);
       weekTimer = setTimeout(settleWeek, 180);
     }
+    function onWeekWheel(e) {
+      if (!weekScroll?.isConnected || !weekWidth || e.defaultPrevented || e.ctrlKey || e.metaKey || drag || htmlDragging) return;
+      // Mac trackpads emit wheel events (including momentum), not touch events.
+      // Handle the horizontal component ourselves, before the browser can
+      // interpret the gesture as back/forward navigation. Leave vertical
+      // scrolling and pinch-to-zoom to the browser.
+      const mode = e.deltaMode;
+      const unit = mode === 1 ? 16 : mode === 2 ? weekWidth * WEEK_DAYS : 1;
+      let dx = e.deltaX * unit, dy = e.deltaY * unit;
+      if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+      const now = performance.now(), continuing = now - lastHorizontalWheel < 160;
+      if (!dx || Math.abs(dx) <= Math.abs(dy) * (continuing ? .25 : 1)) return;
+      if (!e.cancelable) return; // avoid double movement if native scrolling already took over
+      const max = Math.max(0, weekScroll.scrollWidth - weekScroll.clientWidth);
+      if (!max) return;
+      e.preventDefault();
+      if (!continuing) wheelRemainder = 0;
+      lastHorizontalWheel = now;
+      // Preserve sub-pixel deltas on browsers that round scrollLeft. The OS
+      // already supplies inertia, so apply each delta directly rather than
+      // animating a new week jump on every event.
+      const target = Math.max(0, Math.min(max, weekScroll.scrollLeft + dx + wheelRemainder));
+      weekScroll.scrollLeft = target;
+      wheelRemainder = Math.max(-1, Math.min(1, target - weekScroll.scrollLeft));
+      onWeekScroll();
+      // A momentum event at the edge may not change scrollLeft; still postpone
+      // rebasing until the gesture has actually ended.
+      if (weekTimer) { clearTimeout(weekTimer); weekTimer = setTimeout(settleWeek, 180); }
+    }
     function detachWeek() {
       clearTimeout(weekTimer); weekTimer = null;
       weekObserver?.disconnect(); weekObserver = null;
       weekScroll?.removeEventListener('scroll', onWeekScroll);
+      weekScroll?.removeEventListener('wheel', onWeekWheel);
       weekScroll = null; weekWidth = 0;
+      lastHorizontalWheel = -Infinity; wheelRemainder = 0;
     }
     function draw() {
       const sc = el.querySelector('.acal-scroll'); if (sc && S.scroll != null) S.scroll = sc.scrollTop;
@@ -397,6 +432,7 @@ export default {
           weekScroll = s2;
           resizeWeek();
           weekScroll.addEventListener('scroll', onWeekScroll, { passive: true });
+          weekScroll.addEventListener('wheel', onWeekWheel, { passive: false });
           weekObserver = new ResizeObserver(resizeWeek);
           weekObserver.observe(weekScroll);
         }
