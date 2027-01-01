@@ -1,5 +1,6 @@
 // Shared helpers for builder C pages (Habits, Health, Expenses, Wrapped).
 import { html, raw, iso, addDays, today, pad, MONTHS, lucide } from '../ui.js';
+import { routineStatus } from './c-routine.js';
 
 /* ---------- time + number formatting ---------- */
 export const fmtHM = (mins) => {
@@ -60,6 +61,7 @@ export function timeMet(h, t) {
 /** Status of habit h on date d → { done, value, auto (derived from Health), log } */
 export function habitStatus(h, d, idx, hidx) {
   const log = idx.get(h.id, d);
+  if (h.type === 'routine') return routineStatus(h, d, log);
   if (log) {
     if (h.type === 'count') { const v = Number(log.value) || 0; return { done: v >= (h.target || 1), value: v, log }; }
     return { done: !!log.done, value: log.value, log };
@@ -92,6 +94,7 @@ export function habitYear(h, year, idx, hidx) {
       if (s.done) { total++; run++; best = Math.max(best, run); days.set(d, 4); } else {
         run = 0;
         if (h.type === 'count' && s.value > 0) days.set(d, Math.max(1, Math.min(3, Math.ceil((s.value / (h.target || 1)) * 3))));
+        if (h.type === 'routine' && s.total > 0 && s.complete > 0) days.set(d, Math.max(1, Math.min(3, Math.ceil(s.complete / s.total * 3))));
       }
     }
   }

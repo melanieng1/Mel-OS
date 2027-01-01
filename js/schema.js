@@ -32,11 +32,11 @@ export const SCHEMA = {
   goals: { year: 'int', area: 'text' /* career|health|money|growth|relationships|projects */, title: 'text', progress: 'int',
     target: 'text', milestones: 'json' /* [{quarter:'Q1', title, done}] */, linked_habit_ids: 'text[]', icon: 'text' /* Lucide name */, emoji: 'text' /* legacy, unused */ },
 
-  habits: { year: 'int', name: 'text', icon: 'text' /* Lucide name */, emoji: 'text' /* legacy, unused */, type: 'text' /* yesno|count|time */, target: 'num', unit: 'text',
+  habits: { year: 'int', name: 'text', icon: 'text' /* Lucide name */, emoji: 'text' /* legacy, unused */, type: 'text' /* yesno|count|time|routine */, target: 'num', unit: 'text',
     time_target: 'text' /* "00:00" */, compare: 'text' /* before|after */, auto_source: 'text' /* health_bedtime|health_wake|null */,
-    sort: 'int', archived: 'bool', cadence: 'text' },
+    sort: 'int', archived: 'bool', cadence: 'text', routine_steps: 'json' /* [{id,label}] */, routine_key: 'text' },
 
-  habit_logs: { habit_id: 'text', date: 'date', value: 'num', done: 'bool' },
+  habit_logs: { habit_id: 'text', date: 'date', value: 'num', done: 'bool', routine_snapshot: 'json' /* [{id,label,done}] */ },
 
   journal_entries: { date: 'date', mood: 'text' /* awful|meh|okay|good|amazing */, sticker: 'text' /* assets/moods id, e.g. happy-03 */, weather: 'text' /* lucide icon, e.g. cloud-sun */, energy: 'int', tags: 'text[]', text: 'text', photos: 'text[]' },
 

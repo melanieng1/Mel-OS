@@ -92,7 +92,8 @@ export const WIDGETS = {
     render: (D, size) => card({ cls: `a-habits ${size === 'S' ? '' : 'a-habits-wide'}`, title: 'Habits today', meta: link('habits', `${D.doneToday}/${D.hs.length}`), body: D.hs.length ? html`
       <div class="a-habit-list">${D.status.map(({ h, s }) => html`<div class="a-habit ${s.done ? 'on' : ''}">
         <span class="a-habit-emoji">${habitIcon(h, 14)}</span><span class="grow truncate">${h.name}</span>
-        ${h.type === 'count' ? html`<span class="small num muted">${s.value || 0}/${h.target}${h.unit ? ` ${h.unit}` : ''}</span><button class="a-plus" data-act="habit-plus" data-id="${h.id}" aria-label="Add one">+1</button>`
+        ${h.type === 'routine' ? html`<a class="small num" href="#/habits" aria-label="Open ${h.name} checklist">${s.complete}/${s.total} ${s.done ? html`${lucide('check', 12)}` : 'steps'}</a>`
+          : h.type === 'count' ? html`<span class="small num muted">${s.value || 0}/${h.target}${h.unit ? ` ${h.unit}` : ''}</span><button class="a-plus" data-act="habit-plus" data-id="${h.id}" aria-label="Add one">+1</button>`
           : h.type === 'time' ? html`<span class="tiny muted">${s.auto ? fmtClock(s.value) : h.time_target ? `${h.compare === 'after' ? 'after' : 'by'} ${fmtClock(h.time_target)}` : ''}</span>${check(s.done, 'habit-toggle', h.id)}`
           : check(s.done, 'habit-toggle', h.id)}
       </div>`)}</div>` : empty('No habits for this year yet.') }),

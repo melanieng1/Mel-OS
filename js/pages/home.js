@@ -224,7 +224,7 @@ export default {
         toast('Done ✓');
       }),
       on(el, 'click', '[data-act="habit-toggle"]', async (e, b) => {
-        const x = D.status.find((s) => s.h.id === b.dataset.id); if (!x) return;
+        const x = D.status.find((s) => s.h.id === b.dataset.id); if (!x || x.h.type === 'routine') return;
         await db.upsertBy('habit_logs', ['habit_id', 'date'], { habit_id: x.h.id, date: D.T, done: !x.s.done, value: !x.s.done ? 1 : 0 });
       }),
       on(el, 'click', '[data-act="habit-plus"]', async (e, b) => {
