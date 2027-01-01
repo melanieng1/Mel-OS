@@ -1,4 +1,6 @@
 // Habits — per-year habits, today checklist, water drops, GitHub-style heatmaps, streak stats.
+import Sortable from '../../vendor/sortable.esm.js';
+import { HABIT_SIZES, habitLayoutKey, defaultHabitSize, cleanHabitLayout } from './c-habit-layout.js';
 import { html, render, on, pageHead, card, seg, modal, field, input, textarea, select, toast, today, addDays, iso, fmtDate, raw, lucide, icon } from '../ui.js';
 import { habitIcon, habitIconName, HABIT_ICONS, iconPicker, goalIcon } from './a-lib.js';
 import { indexLogs, healthIndex, habitStatus, habitYear, yearHeat, heatLegend, yearSwitch, fmtClock, pct } from './c-util.js';
@@ -14,6 +16,120 @@ const describe = (h) => h.type === 'routine' ? `${routineSteps(h.routine_steps).
   : h.type === 'count' ? `${h.target || 1} ${h.unit || ''} a day`
   : h.type === 'time' ? `${h.compare === 'after' ? 'After' : 'Before'} ${fmtClock(h.time_target)}${h.auto_source ? ' · auto from Health' : ''}`
   : 'Daily · yes / no';
+
+const PHONE = window.matchMedia('(max-width: 760px)');
+const SIZE_LABEL = { S: 'Small', M: 'Medium', L: 'Large' };
+let editingSurface = null;
+const savingLayouts = new Set();
+
+const habitActions = (h, edit = true) => html`<div class="c-habit-actions">
+  ${edit ? html`<button type="button" class="btn btn-ghost icon-btn" data-act="edit" data-id="${h.id}" aria-label="Edit ${h.name}" title="Edit habit">${icon.edit(14)}</button>` : ''}
+  <button type="button" class="btn btn-ghost icon-btn" data-act="delete" data-id="${h.id}" aria-label="Delete ${h.name}" title="Delete habit">${icon.trash(14)}</button>
+</div>`;
+
+function deleteHabitModal(db, h) {
+  let busy = false;
+  const m = modal({
+    title: 'Delete habit?',
+    body: html`<p class="ink2">Permanently delete <b>${h.name}</b>, including all its check-ins and any routine history? It will also be removed from linked goals. This cannot be undone.</p>
+      <p class="small muted">To keep your history, cancel and archive the habit instead.</p>`,
+    submitLabel: 'Delete habit',
+    onSubmit: async (_, form) => {
+      if (busy) return false;
+      busy = true;
+      const submit = form.querySelector('.btn-primary');
+      submit.disabled = true;
+      try {
+        await db.deleteHabit(h.id);
+        toast('Habit deleted');
+        return true;
+      } catch (err) {
+        const msg = err.message || String(err);
+        toast(/PGRST202|delete_habit/i.test(err.code + ' ' + msg) ? 'Run Supabase migration 0008_habit_delete.sql first.' : 'Could not delete habit: ' + msg);
+        return false;
+      } finally { busy = false; submit.disabled = false; }
+    },
+  });
+  m.el.querySelector('.modal').classList.add('c-delete-confirm');
+}
+
+function manageHabits(db, habits, year) {
+  const m = modal({ title: 'Manage habits', body: html`<div class="stack">
+    ${habits.length ? habits.map((h) => html`<div class="c-manage-row" data-manage-id="${h.id}">
+      <span class="c-emoji">${habitIcon(h, 16)}</span><div class="grow"><b>${h.name}</b><div class="small muted">${h.archived ? 'Archived' : describe(h)}</div></div>
+      ${habitActions(h)}</div>`) : html`<p class="muted">No habits in ${year}.</p>`}
+    </div>` });
+  on(m.el, 'click', '[data-act]', (e, b) => {
+    const h = habits.find((x) => x.id === b.dataset.id);
+    if (!h) return;
+    // Close the list before opening another modal so Escape only closes one.
+    m.close();
+    if (b.dataset.act === 'delete') deleteHabitModal(db, h);
+    if (b.dataset.act === 'edit') h.type === 'routine' ? routineModal(db, h, year) : habitModal(db, h, year);
+  });
+}
+
+function widgetControls(surface, editing) {
+  return html`<div class="c-widget-actions">${editing ? html`
+    <button class="btn" data-act="w-gallery" data-surface="${surface}">${lucide('plus', 15)} Add widget</button>
+    <button class="btn btn-primary" data-act="w-done" data-surface="${surface}">Done</button>` : html`
+    <button class="btn btn-ghost" data-act="w-edit" data-surface="${surface}" aria-label="Customize ${surface === 'today' ? 'Today' : 'Yearly'} widgets">${lucide('layout-grid', 15)} Customize</button>`}</div>`;
+}
+
+function widgetGrid(surface, layout, habits, editing, dev, body) {
+  const byId = new Map(habits.map((h) => [h.id, h]));
+  return html`<div class="c-widget-section" data-widget-section="${surface}">
+    ${editing ? html`<div class="a-edit-bar small">
+      <span>${lucide('grip-vertical', 14)} Drag to rearrange · <b>S M L</b> to resize · ${lucide('x', 12)} to hide</span>
+      <span class="muted">Editing your ${dev === 'phone' ? 'phone' : 'computer'} layout.</span>
+      <button class="a-reset" data-act="w-reset" data-surface="${surface}">${lucide('rotate-ccw', 12)} Reset to default</button></div>` : ''}
+    <div class="c-widget-grid ${surface === 'today' ? 'c-log' : 'c-hab-grid'} ${editing ? 'is-editing' : ''}" data-widget-grid="${surface}">
+      ${layout.items.map((item) => {
+        const h = byId.get(item.id);
+        if (!h) return '';
+        return html`<div class="hw hw-${item.size}" data-id="${h.id}" data-size="${item.size}">
+          ${editing ? html`<div class="hw-edit">
+            <button class="hw-x" data-act="w-hide" aria-label="Hide ${h.name}" title="Hide widget, keep habit">${lucide('x', 13, 2.4)}</button>
+            <span class="hw-grip" aria-hidden="true">${lucide('grip-vertical', 14)}</span>
+            <div class="hw-sizes" role="group" aria-label="${h.name} size">${HABIT_SIZES.map((size) => html`<button class="${size === item.size ? 'on' : ''}" data-act="w-size" data-size="${size}" aria-label="${SIZE_LABEL[size]}" aria-pressed="${String(size === item.size)}">${size}</button>`)}</div>
+          </div>` : ''}
+          <div class="hw-body" ${editing ? raw('inert') : ''}>${body(h)}</div>
+        </div>`;
+      })}
+      ${!layout.items.length && !editing ? html`<div class="empty c-widget-empty">No visible widgets. <button class="btn" data-act="w-edit" data-surface="${surface}">Customize</button></div>` : ''}
+    </div>
+    ${editing ? html`<button class="a-addtile" data-act="w-gallery" data-surface="${surface}">${lucide('plus', 18)} Add widget</button>` : ''}
+  </div>`;
+}
+
+function widgetGallery(habits, layout, onAdd) {
+  const visible = new Set(layout.items.map((x) => x.id));
+  const m = modal({ title: 'Add a widget', wide: true, body: html`
+    <p class="small muted">Hidden widgets keep all check-ins. Add them back whenever you want.</p>
+    ${habits.map((h) => html`<div class="hg-item ${visible.has(h.id) ? 'added' : ''}">
+      <span class="hg-ic holo">${habitIcon(h, 18)}</span>
+      <div class="grow"><div class="hg-name">${h.name}</div><div class="small muted">${describe(h)}</div></div>
+      <button type="button" class="btn hg-add" data-act="g-add" data-id="${h.id}" ${visible.has(h.id) ? raw('disabled') : ''}>${visible.has(h.id) ? html`${lucide('check', 14)} Added` : html`${lucide('plus', 14)} Add`}</button></div>`)}
+    ` });
+  m.el.querySelector('.modal').classList.add('hg-modal');
+  let busy = false;
+  on(m.el, 'click', '[data-act="g-add"]', async (e, b) => {
+    if (busy) return;
+    busy = true;
+    const buttons = [...m.el.querySelectorAll('[data-act="g-add"]:not(:disabled)')];
+    buttons.forEach((btn) => btn.disabled = true);
+    try {
+      if (await onAdd(b.dataset.id)) {
+        visible.add(b.dataset.id);
+        b.innerHTML = String(html`${lucide('check', 14)} Added`);
+        b.closest('.hg-item').classList.add('added');
+      }
+    } finally {
+      busy = false;
+      buttons.forEach((btn) => btn.disabled = visible.has(btn.dataset.id));
+    }
+  });
+}
 
 async function setLog(db, h, date, patch) {
   const ex = await db.find('habit_logs', { habit_id: h.id, date });
@@ -32,7 +148,7 @@ function routineCard(h, s, date, editable = false) {
       <span class="c-emoji holo">${habitIcon(h, 18)}</span>
       <div class="grow"><div class="c-hname">${h.name}</div>
         <span class="small muted">${s.legacy ? (s.done ? 'Completed before checklist tracking' : 'Not completed before checklist tracking') : `${s.complete} of ${s.total} steps`}</span></div>
-      ${editable ? html`<button type="button" class="btn btn-ghost icon-btn" data-act="edit" data-id="${h.id}" aria-label="Edit ${h.name}">${icon.edit(14)}</button>` : ''}
+      ${editable ? habitActions(h) : ''}
     </div>
     ${s.legacy ? '' : html`<div class="c-routine-progress" aria-hidden="true"><span style="width:${s.total ? s.complete / s.total * 100 : 0}%"></span></div>
       <div class="c-routine-list">${s.steps.map((step) => html`<button type="button" role="checkbox" aria-checked="${String(step.done)}"
@@ -91,7 +207,7 @@ function habitRow(h, s, date, streak, tile = false) {
     ctrl = chk(s.done, h.id, date);
   }
   const tap = tile && h.type !== 'count';
-  return html`<div class="c-hrow ${s.done ? 'done' : ''} ${tile ? 'c-tile' : ''}" ${tap ? raw(`data-act="toggle" data-id="${h.id}" data-date="${date}" role="button" tabindex="0" aria-pressed="${!!s.done}" aria-label="${h.name}"`) : ''}>
+  return html`<div class="c-hrow ${s.done ? 'done' : ''} ${tile ? 'c-tile' : ''}" ${tap ? html`data-act="toggle" data-id="${h.id}" data-date="${date}" role="button" tabindex="0" aria-pressed="${!!s.done}" aria-label="${h.name}"` : ''}>
     <span class="c-emoji ${s.done ? 'holo' : ''}">${habitIcon(h, 16)}</span>
     <div class="grow"><div class="c-hname">${h.name}</div><div class="small muted">${sub}</div></div>${ctrl}</div>`;
 }
@@ -99,7 +215,7 @@ function habitRow(h, s, date, streak, tile = false) {
 function waterTracker(h, s, date) {
   const n = Math.max(1, Math.min(12, h.target || 8)); const v = s.value || 0;
   return html`<div class="c-water">
-    <div class="spread"><span class="caps c-water-name">${habitIcon(h, 13)} ${h.name}</span><span class="small muted num">${v} / ${n} ${h.unit || 'cups'}</span></div>
+    <div class="spread"><span class="caps c-water-name">${habitIcon(h, 13)} ${h.name}</span>${habitActions(h)}</div><span class="small muted num">${v} / ${n} ${h.unit || 'cups'}</span>
     <div class="c-drops">${Array.from({ length: n }, (_, i) => html`<button class="c-drop ${i < v ? 'on' : ''}" data-act="drop" data-id="${h.id}" data-date="${date}" data-value="${i + 1}" aria-label="${i + 1} ${h.unit || 'cups'}">
       <svg viewBox="0 0 24 24"><path d="${DROP}"/></svg></button>`)}</div></div>`;
 }
@@ -274,12 +390,25 @@ export default {
     const doneToday = todayStatus.filter(([, s]) => s.done).length;
 
     const allForYear = allHabits.filter((h) => h.year === year);
-    const routines = todayStatus.filter(([h]) => h.type === 'routine');
+    const dev = PHONE.matches ? 'phone' : 'desktop';
+    const surfaces = ['today', 'yearly'];
+    const keys = Object.fromEntries(surfaces.map((surface) => [surface, habitLayoutKey(year, dev, surface)]));
+    const layouts = Object.fromEntries(await Promise.all(surfaces.map(async (surface) => [
+      surface, cleanHabitLayout(await db.setting(keys[surface], null).catch(() => null), habits, dev, surface, water?.id),
+    ])));
+    const statusById = new Map(todayStatus.map(([h, s]) => [h.id, s]));
+    const todayBody = (h) => {
+      const s = statusById.get(h.id);
+      if (h.type === 'routine') return routineCard(h, s, t, true);
+      if (h === water) return waterTracker(h, s, t);
+      return html`<div class="c-quick-widget">${habitActions(h)}${habitRow(h, s, t, stats.get(h.id).current, true)}</div>`;
+    };
     const setup = isCur ? routineSetup(allForYear) : '';
-    const right = html`${yearSwitch(year)}<button class="btn" data-act="new-routine">${icon.plus(14)} New routine</button><button class="btn btn-primary" data-act="new">${icon.plus(14)} New habit</button>`;
+    const right = html`${yearSwitch(year)}<button class="btn btn-ghost" data-act="manage">${lucide('list', 14)} Manage habits</button><button class="btn" data-act="new-routine">${icon.plus(14)} New routine</button><button class="btn btn-primary" data-act="new">${icon.plus(14)} New habit</button>`;
     const sub = habits.length ? `${habits.length} habits in ${year}${isCur ? ` · ${doneToday} of ${habits.length} done today` : ''}` : `No habits in ${year} yet`;
 
     if (!habits.length) {
+      editingSurface = null;
       render(el, html`<div class="pg-habits">${pageHead('Habits', sub, right)}
         ${setup ? card({ title: 'Daily routines', cls: 'c-routine-empty', body: setup }) : ''}
         ${card({ body: html`<div class="empty">Habits live per year so each year starts fresh.<br>
@@ -287,17 +416,15 @@ export default {
         ${archived.length ? archivedCard(archived) : ''}</div>`);
     } else {
       const tab = ['week', 'month', 'year'].includes(ctx.query.get('tab')) && (isCur || ctx.query.get('tab') !== 'week') ? ctx.query.get('tab') : isCur ? 'week' : 'month';
+      if ((editingSurface === 'yearly' && tab !== 'year') || (editingSurface === 'today' && !isCur)) editingSurface = null;
       const mSel = Math.max(0, Math.min(11, ctx.query.has('m') ? Number(ctx.query.get('m')) : isCur ? new Date().getMonth() : 11));
       // Logging first: every habit is one big tap target for today.
       const logCard = isCur ? html`<section class="card c-logcard">
-        <div class="c-log-head"><div class="c-ring" style="--p:${habits.length ? doneToday / habits.length : 0}"><span>${doneToday}<small>/${habits.length}</small></span></div>
-          <div class="grow"><h3 class="card-title">Today</h3><div class="small ink2">${fmtDate(t, { weekday: 'long', month: 'long', day: 'numeric' })} · ${doneToday === habits.length ? 'every habit done. Lovely.' : `${habits.length - doneToday} to go`}</div></div></div>
-        ${routines.length || setup ? html`<div class="c-routines">
-          ${routines.length ? html`<div class="c-routine-grid">${routines.map(([h, s]) => routineCard(h, s, t, true))}</div>` : ''}
-          ${setup}
-        </div>` : ''}
-        <div class="c-log">${todayStatus.filter(([h]) => h !== water && h.type !== 'routine').map(([h, s]) => habitRow(h, s, t, stats.get(h.id).current, true))}</div>
-        ${water ? waterTracker(water, habitStatus(water, t, idx, hidx), t) : ''}
+        <div class="c-log-head c-widget-header"><div class="c-ring" style="--p:${habits.length ? doneToday / habits.length : 0}"><span>${doneToday}<small>/${habits.length}</small></span></div>
+          <div class="grow"><h3 class="card-title">Today</h3><div class="small ink2">${fmtDate(t, { weekday: 'long', month: 'long', day: 'numeric' })} · ${doneToday === habits.length ? 'every habit done. Lovely.' : `${habits.length - doneToday} to go`}</div></div>
+          ${widgetControls('today', editingSurface === 'today')}</div>
+        ${widgetGrid('today', layouts.today, habits, editingSurface === 'today', dev, todayBody)}
+        ${setup}
       </section>` : '';
       const overview = card({
         title: `${year} overview`, meta: 'Darker = more habits done that day',
@@ -314,8 +441,8 @@ export default {
       const body = tab === 'week' ? html`${weekGrid(habits, stats)}`
         : tab === 'month' ? monthView(habits, stats, year, mSel, t)
         : html`${overview}
-          <div class="spread c-sec"><h2 class="c-h2">Your habits</h2><span class="small muted">Streaks count back from today</span></div>
-          <div class="c-hab-grid">${habits.map((h) => habitCard(h, stats.get(h.id), year, goalsFor(h)))}</div>`;
+          <div class="spread c-sec c-widget-header"><div class="grow"><h2 class="c-h2">Your habits</h2><span class="small muted">Streaks count back from today</span></div>${widgetControls('yearly', editingSurface === 'yearly')}</div>
+          ${widgetGrid('yearly', layouts.yearly, habits, editingSurface === 'yearly', dev, (h) => habitCard(h, stats.get(h.id), year, goalsFor(h)))}`;
 
       render(el, html`<div class="pg-habits">
         ${pageHead('Habits', sub, right)}
@@ -326,9 +453,82 @@ export default {
       </div>`);
     }
 
-    const sc = el.querySelector('.c-scroll'); if (sc && year === cy) sc.scrollLeft = sc.scrollWidth; // show recent weeks first on narrow screens
+    const sc = el.querySelector('.c-tabbody > .card .c-scroll'); if (sc && year === cy) sc.scrollLeft = sc.scrollWidth; // show recent weeks first on narrow screens
+    const gridFor = (surface) => el.querySelector(`[data-widget-grid="${surface}"]`);
+    const currentItems = (surface) => [...(gridFor(surface)?.querySelectorAll(':scope > .hw[data-id]') || [])].map((n) => ({ id: n.dataset.id, size: n.dataset.size }));
+    const saveLayout = async (surface, next) => {
+      const key = keys[surface];
+      if (savingLayouts.has(key)) return false;
+      savingLayouts.add(key);
+      try {
+        await db.setSetting(key, next);
+        layouts[surface] = next;
+        return true;
+      } catch (err) {
+        toast('Could not save widget layout: ' + (err.message || String(err)));
+        ctx.refresh();
+        return false;
+      } finally { savingLayouts.delete(key); }
+    };
+    const activeEdit = editingSurface;
+    const editingGrid = gridFor(activeEdit);
+    const sortable = editingGrid ? Sortable.create(editingGrid, {
+      animation: 180, draggable: '.hw', filter: '.hw-x, .hw-sizes', preventOnFilter: false,
+      delay: 120, delayOnTouchOnly: true, ghostClass: 'hw-ghost', chosenClass: 'hw-chosen', dragClass: 'hw-drag',
+      onEnd: (e) => {
+        if (e.oldIndex !== e.newIndex) saveLayout(activeEdit, { ...layouts[activeEdit], items: currentItems(activeEdit) });
+      },
+    }) : null;
+    // The same display-only row filling as Home, without altering saved sizes.
+    const fillRows = () => {
+      for (const surface of surfaces) {
+        const grid = gridFor(surface); if (!grid) continue;
+        const items = [...grid.querySelectorAll(':scope > .hw[data-id]')];
+        items.forEach((n) => { n.style.gridColumn = ''; });
+        if (surface === editingSurface) continue;
+        const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length || 1;
+        let used = 0, last = null;
+        const span = (n) => Math.min(cols, n.dataset.size === 'L' ? cols : n.dataset.size === 'M' ? 2 : 1);
+        const close = () => { if (last && used < cols) last.style.gridColumn = 'span ' + (span(last) + cols - used); used = 0; last = null; };
+        for (const n of items) {
+          const w = span(n);
+          if (used + w > cols) close();
+          used += w; last = n;
+          if (used === cols) { used = 0; last = null; }
+        }
+        close();
+      }
+    };
+    fillRows();
+    window.addEventListener('resize', fillRows);
+    const onDevice = () => { editingSurface = null; ctx.refresh(); };
+    PHONE.addEventListener('change', onDevice);
     const off = on(el, 'click', '[data-act]', async (e, b) => {
       const a = b.dataset.act; const h = allHabits.find((x) => x.id === b.dataset.id);
+      if (a === 'manage') return manageHabits(db, allForYear, year);
+      if (a === 'delete' && h) return deleteHabitModal(db, h);
+      if (a.startsWith('w-')) {
+        const surface = b.dataset.surface || b.closest('[data-widget-grid]')?.dataset.widgetGrid;
+        if (!surfaces.includes(surface) || savingLayouts.has(keys[surface])) return;
+        const layout = layouts[surface];
+        const id = b.closest('.hw')?.dataset.id;
+        if (a === 'w-edit') { editingSurface = surface; return ctx.refresh(); }
+        if (a === 'w-done') { editingSurface = null; return ctx.refresh(); }
+        if (a === 'w-size') return saveLayout(surface, { ...layout, items: layout.items.map((x) => x.id === id ? { ...x, size: b.dataset.size } : x) });
+        if (a === 'w-hide') {
+          if (await saveLayout(surface, { ...layout, items: layout.items.filter((x) => x.id !== id), hidden: [...new Set([...layout.hidden, id])] })) toast('Widget hidden. Add it back any time.');
+          return;
+        }
+        if (a === 'w-reset') return saveLayout(surface, cleanHabitLayout(null, habits, dev, surface, water?.id));
+        if (a === 'w-gallery') return widgetGallery(habits, layout, (id) => {
+          const h = habits.find((x) => x.id === id);
+          if (!h) return false;
+          const latest = layouts[surface];
+          return saveLayout(surface, { ...latest, items: [...latest.items.filter((x) => x.id !== id), { id, size: defaultHabitSize(h, dev, surface, water?.id) }], hidden: latest.hidden.filter((x) => x !== id) });
+        });
+        return;
+      }
+      if (a === 'year' || a === 'tab') editingSurface = null;
       if (a === 'year') return ctx.navigate(`habits?year=${b.dataset.value}${ctx.query.get('tab') ? `&tab=${ctx.query.get('tab')}` : ''}`);
       if (a === 'tab') return ctx.navigate(`habits?year=${year}&tab=${b.dataset.value}`);
       if (a === 'month') return ctx.navigate(`habits?year=${year}&tab=month&m=${b.dataset.value}`);
@@ -359,13 +559,17 @@ export default {
       if (a === 'dec') await setCount(db, h, date, (s.value || 0) - 1);
       if (a === 'drop') { const v = Number(b.dataset.value); await setCount(db, h, date, s.value === v ? v - 1 : v); }
     });
-    const offKey = on(el, 'keydown', '.c-tile[data-act]', (e, b) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); b.click(); } });
+    const offKey = on(el, 'keydown', '.c-tile[data-act]', (e, b) => { if (e.target === b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); b.click(); } });
     // A page left open overnight should show the new day's checklist, not
     // continue logging yesterday when the user returns to it.
     const refreshDay = () => { if (today() !== t) ctx.refresh?.(); };
     const dayTick = setInterval(refreshDay, 30_000);
     window.addEventListener('focus', refreshDay);
-    return () => { off(); offKey(); clearInterval(dayTick); window.removeEventListener('focus', refreshDay); };
+    return () => {
+      off(); offKey(); sortable?.destroy(); clearInterval(dayTick);
+      window.removeEventListener('focus', refreshDay); window.removeEventListener('resize', fillRows); PHONE.removeEventListener('change', onDevice);
+      if (!/^#?\/?habits(\?|$)/.test(location.hash)) editingSurface = null;
+    };
   },
 };
 
@@ -431,8 +635,8 @@ function habitCard(h, st, year, goals = []) {
   return html`<section class="card c-habit">
     <div class="spread"><div class="row"><span class="c-emoji holo">${habitIcon(h, 17)}</span>
       <div><div class="card-title">${h.name}</div><div class="small muted">${describe(h)}</div></div></div>
-      <button class="btn btn-ghost icon-btn" data-act="edit" data-id="${h.id}" aria-label="Edit habit">${icon.edit(14)}</button></div>
-    ${yearHeat(year, (d) => st.days.get(d) || 0, { size: 'sm', label: (d) => `${shortD(d)} · ${st.days.get(d) === 4 ? 'done' : 'not done'}` })}
+      ${habitActions(h)}</div>
+    <div class="c-scroll">${yearHeat(year, (d) => st.days.get(d) || 0, { size: 'sm', label: (d) => `${shortD(d)} · ${st.days.get(d) === 4 ? 'done' : 'not done'}` })}</div>
     ${weekCircles(st)}
     <div class="c-hstats">
       <div><span class="c-big">${st.current}</span><span class="tiny muted">Current streak</span></div>
@@ -446,5 +650,5 @@ function habitCard(h, st, year, goals = []) {
 const archivedCard = (list) => card({
   title: 'Archived', meta: `${list.length}`, cls: 'mt-20',
   body: html`${list.map((h) => html`<div class="list-row"><span class="c-emoji">${habitIcon(h, 15)}</span><span class="grow">${h.name}</span>
-    <button class="btn btn-sm" data-act="restore" data-id="${h.id}">Restore</button></div>`)}`,
+    <button class="btn btn-sm" data-act="restore" data-id="${h.id}">Restore</button>${habitActions(h, false)}</div>`)}`,
 });

@@ -26,18 +26,27 @@ const fixture = `<!doctype html><html>
       { id: 'read', year, name: 'Read', type: 'yesno', sort: 1, archived: false, created_at: new Date().toISOString() }
     ],
     habit_logs: [{ id: 'old', habit_id: 'morning-existing', date: iso(addDays(new Date(), -1)), done: true, value: 1 }],
-    goals: [], health_daily: [],
+    goals: [{ id: 'goal', title: 'Example goal', year, linked_habit_ids: ['read', 'morning-existing'] }], health_daily: [], settings: {},
   };
-  let cleanup, timer;
+  location.hash = '#/habits';
+  let cleanup, timer, query = new URLSearchParams();
   async function paint() {
     cleanup?.();
     cleanup = await habits.render(document.getElementById('page'), {
-      db, query: new URLSearchParams(), navigate() {}, refresh: queue
+      db, query, navigate(route) { query = new URLSearchParams(route.split('?')[1]); queue(); }, refresh: queue
     });
     document.body.dataset.ready = 'yes';
   }
   function queue() { clearTimeout(timer); timer = setTimeout(paint, 30); }
   const db = {
+    setting: async (key, fallback) => structuredClone(data.settings[key] ?? fallback),
+    setSetting: async (key, value) => { data.settings[key] = structuredClone(value); queue(); },
+    deleteHabit: async (id) => {
+      data.habits = data.habits.filter((h) => h.id !== id);
+      data.habit_logs = data.habit_logs.filter((l) => l.habit_id !== id);
+      data.goals.forEach((g) => { g.linked_habit_ids = g.linked_habit_ids.filter((hid) => hid !== id); });
+      queue();
+    },
     list: async (table, query = {}) => structuredClone((data[table] || []).filter((x) => Object.entries(query.where || {}).every(([k, v]) => x[k] === v))),
     find: async (table, where) => structuredClone((data[table] || []).find((x) => Object.entries(where).every(([k, v]) => x[k] === v)) || null),
     get: async (table, id) => structuredClone((data[table] || []).find((x) => x.id === id) || null),
@@ -145,8 +154,51 @@ for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {
       assert.equal(stored.past.routine_snapshot, undefined, 'conversion does not rewrite history');
       assert.equal(await page.locator('.c-log .c-tile[data-id="read"]').count(), 1, 'other habits stay separately checkable');
 
+      // Today widget customization uses the existing Home controls and never deletes check-ins.
+      const todayGrid = page.locator('[data-widget-grid="today"]');
+      const readWidget = todayGrid.locator('.hw[data-id="read"]');
+      await page.getByRole('button', { name: 'Customize Today widgets' }).click();
+      await todayGrid.locator('.hw-body[inert]').first().waitFor();
+      await readWidget.getByRole('button', { name: 'Large', exact: true }).click();
+      await todayGrid.locator('.hw[data-id="read"][data-size="L"]').waitFor();
+      await todayGrid.locator('.hw[data-id="read"]').getByRole('button', { name: 'Hide Read' }).click();
+      await readWidget.waitFor({ state: 'detached' });
+      assert.equal(await page.evaluate(() => window.testData.habits.some((h) => h.id === 'read')), true);
+      assert.match(await page.locator('.c-log-head').innerText(), /1 to go/);
+      await page.locator('[data-act="w-gallery"][data-surface="today"]').first().click();
+      await page.locator('.modal [data-act="g-add"][data-id="read"]').click();
+      await readWidget.waitFor({ state: 'attached' });
+      await page.locator('.modal .actions [data-x]').click();
+      await page.locator('[data-act="w-done"][data-surface="today"]').click();
+      await todayGrid.locator('.hw-body:not([inert])').first().waitFor();
+
+      // Yearly has its own layout; deleting a habit asks for confirmation.
+      await page.locator('[data-act="tab"][data-value="year"]').click();
+      const yearlyGrid = page.locator('[data-widget-grid="yearly"]');
+      await yearlyGrid.waitFor();
+      await page.getByRole('button', { name: 'Customize Yearly widgets' }).click();
+      await yearlyGrid.locator('.hw-body[inert]').first().waitFor();
+      await yearlyGrid.locator('.hw[data-id="read"]').getByRole('button', { name: 'Hide Read' }).click();
+      await yearlyGrid.locator('.hw[data-id="read"]').waitFor({ state: 'detached' });
+      assert.equal(await readWidget.count(), 1, 'Yearly hide does not hide Today');
+      await page.locator('[data-act="w-reset"][data-surface="yearly"]').click();
+      await yearlyGrid.locator('.hw[data-id="read"]').waitFor();
+      await page.locator('[data-act="w-done"][data-surface="yearly"]').click();
+      await yearlyGrid.locator('.hw-body:not([inert])').first().waitFor();
+      await todayGrid.locator('.c-tile[data-id="read"]').click();
+      await todayGrid.locator('.c-tile[data-id="read"].done').waitFor();
+      await readWidget.getByRole('button', { name: 'Delete Read' }).click();
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+      assert.equal(await readWidget.count(), 1);
+      await readWidget.getByRole('button', { name: 'Delete Read' }).click();
+      await page.getByRole('button', { name: 'Delete habit', exact: true }).click();
+      await readWidget.waitFor({ state: 'detached' });
+      assert.equal(await page.evaluate(() => window.testData.habit_logs.some((l) => l.habit_id === 'read')), false);
+      assert.deepEqual(await page.evaluate(() => window.testData.goals[0].linked_habit_ids), ['morning-existing']);
+
       await page.setViewportSize({ width: 390, height: 844 });
-      const positions = await page.locator('.c-routine-grid .c-routine').evaluateAll((cards) => cards.map((c) => ({ x: c.getBoundingClientRect().x, y: c.getBoundingClientRect().y })));
+      await todayGrid.locator('.hw[data-id="morning-existing"][data-size="M"]').waitFor();
+      const positions = await page.locator('[data-widget-grid="today"] .c-routine').evaluateAll((cards) => cards.map((c) => ({ x: c.getBoundingClientRect().x, y: c.getBoundingClientRect().y })));
       assert.ok(Math.abs(positions[0].x - positions[1].x) < 2 && positions[1].y > positions[0].y, 'routine cards stack on mobile');
     } finally {
       await browser?.close();

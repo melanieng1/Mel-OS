@@ -448,3 +448,51 @@ body.wp-open { overflow: hidden; }
   .c-wr-big { font-size: 23px; white-space: normal; }
 }
 @media (prefers-reduced-motion: reduce) { .c-wr-stat { animation: none; } }
+
+/* Habits uses Home's widget controls with a compact, content-sized grid. */
+.pg-habits .c-widget-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.pg-habits .c-widget-grid.is-editing { gap: 22px 16px; padding: 8px; }
+.pg-habits .c-widget-grid .hw-body > .card { min-height: 0; }
+.pg-habits .c-widget-grid .hw { container-type: inline-size; }
+.c-widget-header { flex-wrap: wrap; gap: 10px; }
+.c-widget-header .grow { min-width: 130px; }
+.c-widget-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.c-widget-actions .btn { white-space: nowrap; }
+.c-widget-grid .hw-body { min-width: 0; }
+.c-widget-grid .c-routine, .c-widget-grid .c-water, .c-quick-widget { height: 100%; }
+.c-quick-widget { border: 1px solid #fff; border-radius: 16px; background: rgba(255,255,255,.6); box-shadow: var(--shadow-raised); padding: 6px 10px 4px; }
+.c-quick-widget:has(.c-tile.done) { background: linear-gradient(135deg, rgba(226,222,246,.75), rgba(216,226,243,.75) 45%, rgba(248,227,210,.7)); }
+.c-quick-widget .c-hrow.c-tile { padding: 5px 4px 9px; min-height: 48px; border: 0; background: transparent; box-shadow: none; }
+.c-quick-widget .c-hrow.c-tile[data-act]:hover { background: rgba(255,255,255,.35); }
+.c-habit-actions { display: flex; gap: 2px; align-items: center; justify-content: flex-end; flex: none; }
+.c-habit-actions .icon-btn { width: 28px; height: 28px; color: var(--muted); }
+.c-habit-actions .icon-btn[data-act="delete"]:hover { color: var(--danger); }
+.c-widget-grid .c-water { margin: 0; }
+.c-widget-grid .c-water .spread, .c-widget-grid .c-routine-head { flex-wrap: wrap; }
+.c-widget-grid .c-water .c-drops { grid-template-columns: repeat(auto-fit, minmax(22px, 1fr)); }
+.c-widget-grid .c-routine-head .grow { flex: 1 1 80px; }
+.c-widget-grid .c-habit .spread { flex-wrap: wrap; }
+.c-widget-grid .c-habit .c-scroll > .yh { min-width: 260px; }
+.c-widget-grid .c-habit .c-week { overflow-x: auto; }
+.c-widget-grid .c-hrow .grow, .c-widget-grid .c-hname { min-width: 0; overflow-wrap: anywhere; }
+.c-widget-section + .c-routine-setup { margin-top: 14px; }
+.c-widget-section .a-addtile { margin-top: 12px; padding: 12px; }
+.c-widget-empty { grid-column: 1 / -1; padding: 16px; text-align: center; }
+.c-manage-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.c-manage-row:last-child { border: 0; }
+.c-manage-row .grow { min-width: 0; overflow-wrap: anywhere; }
+.c-delete-confirm .btn-primary { background: var(--danger); border-color: var(--danger); color: white; }
+@container (max-width: 260px) {
+  .c-widget-grid .c-hrow.c-tile { flex-wrap: wrap; gap: 6px; }
+  .c-widget-grid .c-hrow .grow { flex: 1 1 60px; }
+  .c-widget-grid .c-habit .c-hstats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .c-widget-grid .c-routine-head .c-habit-actions { margin-left: auto; }
+}
+@media (max-width: 1100px) { .pg-habits .c-widget-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) {
+  .pg-habits .c-widget-grid { gap: 10px; }
+  .pg-habits .c-widget-grid.is-editing { gap: 22px 12px; }
+  .c-widget-grid .hw-grip { left: 40%; top: 18px; }
+  .c-widget-grid .hw-sizes { right: 3px; }
+  .c-widget-header .c-widget-actions { width: 100%; justify-content: flex-end; }
+}
