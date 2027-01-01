@@ -28,6 +28,15 @@ const fixture = `<!doctype html><html>
     habit_logs: [{ id: 'old', habit_id: 'morning-existing', date: iso(addDays(new Date(), -1)), done: true, value: 1 }],
     goals: [{ id: 'goal', title: 'Example goal', year, linked_habit_ids: ['read', 'morning-existing'] }], health_daily: [], settings: {},
   };
+  if (new URLSearchParams(location.search).has('packed')) {
+    data.habits = [
+      { id: 'large-routine', year, name: 'Morning routine', type: 'routine', sort: 0, archived: false, created_at: new Date().toISOString(),
+        routine_steps: Array.from({length: 5}, (_, i) => ({ id: 'step-' + i, label: 'Step ' + (i + 1) })) },
+      ...['Read', 'Stretch', 'Journal'].map((name, i) => ({ id: 'small-' + i, year, name, type: 'yesno', sort: i + 1, archived: false, created_at: new Date().toISOString() }))
+    ];
+    data.habit_logs = [];
+    data.goals = [];
+  }
   location.hash = '#/habits';
   let cleanup, timer, query = new URLSearchParams();
   async function paint() {
@@ -218,7 +227,74 @@ for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {
       assert.ok(Object.keys(savedLayouts).some((k) => k.endsWith('_phone_today')));
       assert.ok(Object.keys(savedLayouts).some((k) => k.endsWith('_desktop_today')));
       await page.setViewportSize({ width: 1440, height: 900 });
-      await todayGrid.locator('.hw[data-id="morning-existing"][data-size="S"]').waitFor();
+      await todayGrid.locator('.hw[data-id="morning-existing"][data-size="L"]').waitFor();
+    } finally {
+      await browser?.close();
+      await site.close();
+    }
+  });
+}
+
+for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  test(`${name}: three small widgets stack beside one large widget, including in edit mode`, { timeout: 60_000 }, async () => {
+    const site = await serve();
+    let browser;
+    try {
+      browser = await engine.launch({ headless: true });
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await page.goto(site.url + '?packed=1');
+      const grid = page.locator('[data-widget-grid="today"].is-packed');
+      await grid.waitFor();
+      const geometry = () => grid.locator(':scope > .hw').evaluateAll((cards) => cards.map((card) => {
+        const r = card.querySelector('.hw-body').getBoundingClientRect();
+        return { id: card.dataset.id, x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom };
+      }));
+      const verifyPacked = async (label) => {
+        const [large, ...small] = await geometry();
+        assert.equal(large.id, 'large-routine');
+        assert.equal(small.length, 3);
+        assert.ok(large.width > 1.8 * small[0].width, label + ': large spans two columns');
+        for (const card of small) {
+          assert.ok(card.x >= large.right + 5, label + ': small cards are beside the large card');
+          assert.ok(Math.abs(card.x - small[0].x) < 4, label + ': same small-card column');
+        }
+        assert.ok(Math.abs(small[0].y - large.y) < 4, label + ': top aligned');
+        assert.ok(small[1].y > small[0].bottom && small[2].y > small[1].bottom, label + ': no overlap');
+        assert.ok(small[2].bottom <= large.bottom + 8, label + ': three small cards fit within the large card height');
+      };
+      await verifyPacked('normal view');
+      await page.getByRole('button', { name: 'Customize Today widgets' }).click();
+      await grid.locator('.hw-body[inert]').first().waitFor();
+      await verifyPacked('edit view');
+      await grid.locator('.hw[data-id="large-routine"]').getByRole('button', { name: 'Medium', exact: true }).click();
+      await grid.locator('.hw[data-id="large-routine"][data-size="M"]').waitFor();
+      const medium = (await geometry())[0];
+      assert.ok(medium.height < 312, 'medium routine uses its natural content height');
+      await grid.locator('.hw[data-id="large-routine"]').getByRole('button', { name: 'Large', exact: true }).click();
+      await grid.locator('.hw[data-id="large-routine"][data-size="L"]').waitFor();
+      await page.locator('[data-act="w-done"][data-surface="today"]').click();
+      await grid.locator('.hw-body:not([inert])').first().waitFor();
+
+      // Long checklists expand rather than clipping the extra steps.
+      await grid.getByRole('button', { name: 'Edit Morning routine' }).click();
+      await page.locator('.modal textarea[name="steps"]').fill(Array.from({length: 16}, (_, i) => 'Step ' + (i + 1)).join('\n'));
+      await page.getByRole('button', { name: 'Save routine', exact: true }).click();
+      await grid.getByRole('checkbox').last().waitFor();
+      await page.waitForFunction(() => document.querySelectorAll('[data-widget-grid="today"] .c-routine-step').length === 16);
+      assert.ok((await geometry())[0].height > 500, 'all routine steps have room');
+      await verifyPacked('expanded routine');
+
+      // A smaller screen keeps the desktop layout separate and prevents overlap.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await grid.locator('.hw[data-id="large-routine"][data-size="M"]').waitFor();
+      const phone = await geometry();
+      for (let i = 1; i < phone.length; i++) {
+        assert.ok(phone[i].y >= phone[i - 1].bottom + 5, 'full-width phone widgets stack without overlap');
+        assert.ok(Math.abs(phone[i].x - phone[0].x) < 4, 'phone cards align');
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await grid.locator('.hw[data-id="large-routine"][data-size="L"]').waitFor();
+      await verifyPacked('restored desktop layout');
     } finally {
       await browser?.close();
       await site.close();

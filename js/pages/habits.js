@@ -1,6 +1,6 @@
 // Habits — per-year habits, today checklist, water drops, GitHub-style heatmaps, streak stats.
 import Sortable from '../../vendor/sortable.esm.js';
-import { HABIT_SIZES, habitLayoutKey, defaultHabitSize, cleanHabitLayout } from './c-habit-layout.js';
+import { HABIT_SIZES, habitLayoutKey, defaultHabitSize, cleanHabitLayout, packHabitGrid } from './c-habit-layout.js';
 import { html, render, on, pageHead, card, seg, modal, field, input, textarea, select, toast, today, addDays, iso, fmtDate, raw, lucide, icon } from '../ui.js';
 import { habitIcon, habitIconName, HABIT_ICONS, iconPicker, goalIcon } from './a-lib.js';
 import { indexLogs, healthIndex, habitStatus, habitYear, yearHeat, heatLegend, yearSwitch, fmtClock, pct } from './c-util.js';
@@ -81,7 +81,7 @@ function widgetGrid(surface, layout, habits, editing, dev, body) {
   return html`<div class="c-widget-section" data-widget-section="${surface}">
     ${editing ? html`<div class="a-edit-bar small">
       <span>${lucide('grip-vertical', 14)} Drag to rearrange · <b>S M L</b> to resize · ${lucide('x', 12)} to hide</span>
-      <span class="muted">Editing your ${dev === 'phone' ? 'phone' : 'computer'} layout.</span>
+      <span class="muted">Editing your ${dev === 'phone' ? 'phone' : 'computer'} layout. Widgets fill open spaces automatically.</span>
       <button class="a-reset" data-act="w-reset" data-surface="${surface}">${lucide('rotate-ccw', 12)} Reset to default</button></div>` : ''}
     <div class="c-widget-grid ${surface === 'today' ? 'c-log' : 'c-hab-grid'} ${editing ? 'is-editing' : ''}" data-widget-grid="${surface}">
       ${layout.items.map((item) => {
@@ -475,32 +475,18 @@ export default {
     const sortable = editingGrid ? Sortable.create(editingGrid, {
       animation: 180, draggable: '.hw', filter: '.hw-x, .hw-sizes', preventOnFilter: false,
       delay: 120, delayOnTouchOnly: true, ghostClass: 'hw-ghost', chosenClass: 'hw-chosen', dragClass: 'hw-drag',
+      direction: (e, target, dragged) => {
+        if (!target || !dragged) return 'horizontal';
+        const a = target.getBoundingClientRect(), b = dragged.getBoundingClientRect();
+        const overlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        return overlap > Math.min(a.width, b.width) / 2 ? 'vertical' : 'horizontal';
+      },
       onEnd: (e) => {
         if (e.oldIndex !== e.newIndex) saveLayout(activeEdit, { ...layouts[activeEdit], items: currentItems(activeEdit) });
       },
     }) : null;
-    // The same display-only row filling as Home, without altering saved sizes.
-    const fillRows = () => {
-      for (const surface of surfaces) {
-        const grid = gridFor(surface); if (!grid) continue;
-        const items = [...grid.querySelectorAll(':scope > .hw[data-id]')];
-        items.forEach((n) => { n.style.gridColumn = ''; });
-        if (surface === editingSurface) continue;
-        const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length || 1;
-        let used = 0, last = null;
-        const span = (n) => Math.min(cols, n.dataset.size === 'L' ? cols : n.dataset.size === 'M' ? 2 : 1);
-        const close = () => { if (last && used < cols) last.style.gridColumn = 'span ' + (span(last) + cols - used); used = 0; last = null; };
-        for (const n of items) {
-          const w = span(n);
-          if (used + w > cols) close();
-          used += w; last = n;
-          if (used === cols) { used = 0; last = null; }
-        }
-        close();
-      }
-    };
-    fillRows();
-    window.addEventListener('resize', fillRows);
+    // Pack short cards into the space alongside taller cards, even in edit mode.
+    const stopPacking = surfaces.map((surface) => packHabitGrid(gridFor(surface)));
     const onDevice = () => { editingSurface = null; ctx.refresh(); };
     PHONE.addEventListener('change', onDevice);
     const off = on(el, 'click', '[data-act]', async (e, b) => {
@@ -567,7 +553,7 @@ export default {
     window.addEventListener('focus', refreshDay);
     return () => {
       off(); offKey(); sortable?.destroy(); clearInterval(dayTick);
-      window.removeEventListener('focus', refreshDay); window.removeEventListener('resize', fillRows); PHONE.removeEventListener('change', onDevice);
+      window.removeEventListener('focus', refreshDay); stopPacking.forEach((stop) => stop()); PHONE.removeEventListener('change', onDevice);
       if (!/^#?\/?habits(\?|$)/.test(location.hash)) editingSurface = null;
     };
   },
