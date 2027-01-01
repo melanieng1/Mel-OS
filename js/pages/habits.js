@@ -1,7 +1,8 @@
 // Habits — per-year habits, today checklist, water drops, GitHub-style heatmaps, streak stats.
-import { html, render, on, pageHead, card, seg, modal, field, input, select, toast, today, addDays, iso, fmtDate, raw, lucide, icon } from '../ui.js';
+import { html, render, on, pageHead, card, seg, modal, field, input, textarea, select, toast, today, addDays, iso, fmtDate, raw, lucide, icon } from '../ui.js';
 import { habitIcon, habitIconName, HABIT_ICONS, iconPicker, goalIcon } from './a-lib.js';
 import { indexLogs, healthIndex, habitStatus, habitYear, yearHeat, heatLegend, yearSwitch, fmtClock, pct } from './c-util.js';
+import { ROUTINE_PRESETS, routineSteps, editRoutineSteps, toggleRoutineStep, reconcileRoutineToday, presetMatch } from './c-routine.js';
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const shortD = (d) => `${MON[+d.slice(5, 7) - 1]} ${+d.slice(8, 10)}`; // fast (toLocaleDateString is slow × 3000 cells)
@@ -9,7 +10,8 @@ const TYPES = [['yesno', 'Yes / no'], ['count', 'Count + target'], ['time', 'Tim
 const AUTO = [['', 'Manual only'], ['health_bedtime', 'Apple Health · bedtime'], ['health_wake', 'Apple Health · wake time']];
 const DROP = 'M12 2.5c-.3 0-.5.1-.7.4C9.6 5.3 5 11 5 14.6 5 18.7 8.1 21.5 12 21.5s7-2.8 7-6.9C19 11 14.4 5.3 12.7 2.9c-.2-.3-.4-.4-.7-.4z';
 
-const describe = (h) => h.type === 'count' ? `${h.target || 1} ${h.unit || ''} a day`
+const describe = (h) => h.type === 'routine' ? `${routineSteps(h.routine_steps).length} steps · daily checklist`
+  : h.type === 'count' ? `${h.target || 1} ${h.unit || ''} a day`
   : h.type === 'time' ? `${h.compare === 'after' ? 'After' : 'Before'} ${fmtClock(h.time_target)}${h.auto_source ? ' · auto from Health' : ''}`
   : 'Daily · yes / no';
 
@@ -22,8 +24,57 @@ const setCount = (db, h, date, v) => { v = Math.max(0, Math.min(99, v)); return 
 
 const chk = (onn, id, date) => html`<button type="button" class="check ${onn ? 'on' : ''}" data-act="toggle" data-id="${id}" data-date="${date}" aria-label="Toggle"></button>`;
 
+/** Routine is a single habit with its own checkable steps, never a manual
+ * checkbox for the aggregate habit. */
+function routineCard(h, s, date, editable = false) {
+  return html`<section class="c-routine ${s.done ? 'complete' : ''}" data-routine-id="${h.id}" data-routine-done="${String(s.done)}">
+    <div class="c-routine-head">
+      <span class="c-emoji holo">${habitIcon(h, 18)}</span>
+      <div class="grow"><div class="c-hname">${h.name}</div>
+        <span class="small muted">${s.legacy ? (s.done ? 'Completed before checklist tracking' : 'Not completed before checklist tracking') : `${s.complete} of ${s.total} steps`}</span></div>
+      ${editable ? html`<button type="button" class="btn btn-ghost icon-btn" data-act="edit" data-id="${h.id}" aria-label="Edit ${h.name}">${icon.edit(14)}</button>` : ''}
+    </div>
+    ${s.legacy ? '' : html`<div class="c-routine-progress" aria-hidden="true"><span style="width:${s.total ? s.complete / s.total * 100 : 0}%"></span></div>
+      <div class="c-routine-list">${s.steps.map((step) => html`<button type="button" role="checkbox" aria-checked="${String(step.done)}"
+        class="c-routine-step ${step.done ? 'on' : ''}" data-act="routine-step" data-id="${h.id}" data-date="${date}" data-step="${step.id}" ${date > today() ? raw('disabled') : ''}>
+        <span class="check ${step.done ? 'on' : ''}" aria-hidden="true"></span><span>${step.label}</span></button>`)}</div>
+      ${!s.total ? html`<p class="small muted">Add steps to start this routine.</p>` : ''}`}
+    ${s.done ? html`<span class="c-routine-done">${lucide('check', 14)} Routine complete</span>` : ''}
+  </section>`;
+}
+
+const pendingRoutineWrites = new Set();
+async function checkRoutineStep(db, h, date, button) {
+  const key = h.id + '|' + date;
+  if (pendingRoutineWrites.has(key)) return false;
+  pendingRoutineWrites.add(key);
+  const cardEl = button.closest('.c-routine');
+  const controls = [...(cardEl?.querySelectorAll('[data-act="routine-step"]') || [])];
+  controls.forEach((b) => { b.disabled = true; });
+  try {
+    return await toggleRoutineStep(db, h, date, button.dataset.step);
+  } catch (err) {
+    toast('Could not save routine step: ' + (err.message || String(err)));
+    return false;
+  } finally {
+    pendingRoutineWrites.delete(key);
+    controls.forEach((b) => { if (b.isConnected) b.disabled = false; });
+  }
+}
+
+function routineSetup(allForYear) {
+  const options = ROUTINE_PRESETS.map((p) => ({ p, h: presetMatch(allForYear, p) }))
+    .filter(({ h }) => !h || (h.type !== 'routine' && !h.archived));
+  if (!options.length) return '';
+  return html`<div class="c-routine-setup">
+    ${options.map(({ p, h }) => html`<button type="button" class="c-routine-preset" data-act="routine-preset" data-preset="${p.key}">
+      <span class="c-emoji holo">${lucide(p.icon, 17)}</span><span class="grow"><b>${p.name}</b><small>${h ? 'Turn existing habit into a checklist' : 'Set up your checklist'}</small></span>${icon.plus(16)}</button>`)}
+  </div>`;
+}
+
 /** One habit row with the right control for its type (used by Today + day modal). */
 function habitRow(h, s, date, streak, tile = false) {
+  if (h.type === 'routine') return routineCard(h, s, date, tile);
   let ctrl, sub;
   if (h.type === 'count') {
     sub = html`<span class="num">${s.value || 0}</span> / ${h.target || 1} ${h.unit || ''}`;
@@ -102,6 +153,59 @@ function habitModal(db, h, year) {
   }
 }
 
+function routineModal(db, h, year, preset = null) {
+  const existing = !!h?.id, converting = existing && h.type !== 'routine';
+  const steps = routineSteps(h?.routine_steps);
+  const routineIcons = [...new Set(['sunrise', 'moon', 'sun', ...HABIT_ICONS])];
+  const initialIcon = h?.icon || preset?.icon || (existing ? habitIconName(h) : 'sun');
+  let saving = false;
+  return modal({
+    title: converting ? 'Set up routine checklist' : existing ? 'Edit routine' : 'New routine',
+    body: html`
+      ${field('Name', input('name', h?.name || preset?.name, 'text', 'required maxlength="100" placeholder="e.g. Morning routine"'))}
+      ${field('Icon', iconPicker('icon', initialIcon, routineIcons))}
+      ${field('Checklist steps', textarea('steps', steps.map((s) => s.label).join('\n'), 'required rows="9" placeholder="One step per line"'))}
+      <p class="tiny muted">Use one step per line. Add, remove or reorder lines whenever your routine changes. All current steps must be checked to complete the habit. Earlier logged days keep their own checklist.</p>
+      ${converting ? html`<p class="tiny muted">This turns your existing habit into a checklist and keeps its past check-ins. Today will use the new steps.</p>` : ''}
+    `,
+    submitLabel: existing ? 'Save routine' : 'Create routine',
+    onSubmit: async (f, form) => {
+      if (saving) return false;
+      const rows = editRoutineSteps(steps, f.steps);
+      if (!f.name || !rows.length) { toast('Enter a name and at least one step.'); return false; }
+      if (rows.length > 50 || rows.some((s) => s.label.length > 240)) { toast('Use up to 50 steps, each under 240 characters.'); return false; }
+      saving = true;
+      const submit = form.querySelector('button[type="submit"], .actions button.btn-primary');
+      if (submit) submit.disabled = true;
+      const row = { name: f.name, year: existing ? h.year : year, icon: f.icon || initialIcon, type: 'routine',
+        target: null, unit: null, time_target: null, compare: null, auto_source: null,
+        routine_steps: rows, routine_key: h?.routine_key || preset?.key || null };
+      try {
+        if (existing) {
+          const saved = await db.update('habits', h.id, row);
+          await reconcileRoutineToday(db, saved || { ...h, ...row });
+        } else {
+          const all = await db.list('habits', { where: { year } });
+          await db.insert('habits', { ...row, sort: all.length, archived: false, cadence: 'daily' });
+        }
+        toast(existing ? 'Routine saved' : 'Routine created');
+        return true;
+      } catch (err) {
+        const msg = err.message || String(err);
+        toast(/routine_steps|routine_snapshot|routine_key/.test(msg) ? 'Run Supabase migration 0007_habit_routines.sql first.' : 'Could not save routine: ' + msg);
+        return false;
+      } finally {
+        saving = false;
+        if (submit) submit.disabled = false;
+      }
+    },
+    danger: existing ? { label: h.archived ? 'Unarchive' : 'Archive', onClick: async () => {
+      await db.update('habits', h.id, { archived: !h.archived });
+      toast(h.archived ? 'Routine restored' : 'Routine archived');
+    } } : null,
+  });
+}
+
 /** Modal with every habit's status on one date; editable. */
 async function dayModal(db, date, habits) {
   const m = modal({ title: fmtDate(date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), body: html`<div class="stack" data-daybody></div>` });
@@ -118,6 +222,10 @@ async function dayModal(db, date, habits) {
   };
   on(box, 'click', '[data-act]', async (e, b) => {
     const h = habits.find((x) => x.id === b.dataset.id); if (!h) return;
+    if (h.type === 'routine') {
+      if (b.dataset.act === 'routine-step') { await checkRoutineStep(db, h, date, b); await paint(); }
+      return;
+    }
     const s = habitStatus(h, date, indexLogs(await db.list('habit_logs', { where: { date, habit_id: h.id } })), new Map());
     if (b.dataset.act === 'toggle') {
       let cur = s.done;
@@ -165,11 +273,15 @@ export default {
     const water = habits.find((h) => h.type === 'count' && /water/i.test(h.name)) || habits.find((h) => h.type === 'count' && /cup|glass/i.test(h.unit || ''));
     const doneToday = todayStatus.filter(([, s]) => s.done).length;
 
-    const right = html`${yearSwitch(year)}<button class="btn btn-primary" data-act="new">${icon.plus(14)} New habit</button>`;
+    const allForYear = allHabits.filter((h) => h.year === year);
+    const routines = todayStatus.filter(([h]) => h.type === 'routine');
+    const setup = isCur ? routineSetup(allForYear) : '';
+    const right = html`${yearSwitch(year)}<button class="btn" data-act="new-routine">${icon.plus(14)} New routine</button><button class="btn btn-primary" data-act="new">${icon.plus(14)} New habit</button>`;
     const sub = habits.length ? `${habits.length} habits in ${year}${isCur ? ` · ${doneToday} of ${habits.length} done today` : ''}` : `No habits in ${year} yet`;
 
     if (!habits.length) {
       render(el, html`<div class="pg-habits">${pageHead('Habits', sub, right)}
+        ${setup ? card({ title: 'Daily routines', cls: 'c-routine-empty', body: setup }) : ''}
         ${card({ body: html`<div class="empty">Habits live per year so each year starts fresh.<br>
           ${prevHabits.length ? html`<button class="btn btn-primary mt-12" data-act="copy">Copy ${prevHabits.length} habits from ${year - 1}</button>` : html`<button class="btn btn-primary mt-12" data-act="new">Add your first habit</button>`}</div>` })}
         ${archived.length ? archivedCard(archived) : ''}</div>`);
@@ -180,7 +292,11 @@ export default {
       const logCard = isCur ? html`<section class="card c-logcard">
         <div class="c-log-head"><div class="c-ring" style="--p:${habits.length ? doneToday / habits.length : 0}"><span>${doneToday}<small>/${habits.length}</small></span></div>
           <div class="grow"><h3 class="card-title">Today</h3><div class="small ink2">${fmtDate(t, { weekday: 'long', month: 'long', day: 'numeric' })} · ${doneToday === habits.length ? 'every habit done. Lovely.' : `${habits.length - doneToday} to go`}</div></div></div>
-        <div class="c-log">${todayStatus.filter(([h]) => h !== water).map(([h, s]) => habitRow(h, s, t, stats.get(h.id).current, true))}</div>
+        ${routines.length || setup ? html`<div class="c-routines">
+          ${routines.length ? html`<div class="c-routine-grid">${routines.map(([h, s]) => routineCard(h, s, t, true))}</div>` : ''}
+          ${setup}
+        </div>` : ''}
+        <div class="c-log">${todayStatus.filter(([h]) => h !== water && h.type !== 'routine').map(([h, s]) => habitRow(h, s, t, stats.get(h.id).current, true))}</div>
         ${water ? waterTracker(water, habitStatus(water, t, idx, hidx), t) : ''}
       </section>` : '';
       const overview = card({
@@ -217,7 +333,14 @@ export default {
       if (a === 'tab') return ctx.navigate(`habits?year=${year}&tab=${b.dataset.value}`);
       if (a === 'month') return ctx.navigate(`habits?year=${year}&tab=month&m=${b.dataset.value}`);
       if (a === 'new') return habitModal(db, null, year);
-      if (a === 'edit' && h) return habitModal(db, h, year);
+      if (a === 'new-routine') return routineModal(db, null, year);
+      if (a === 'routine-preset') {
+        const preset = ROUTINE_PRESETS.find((p) => p.key === b.dataset.preset);
+        if (!preset) return;
+        const existing = presetMatch(allForYear, preset);
+        return routineModal(db, existing, year, preset);
+      }
+      if (a === 'edit' && h) return h.type === 'routine' ? routineModal(db, h, year) : habitModal(db, h, year);
       if (a === 'restore' && h) { await db.update('habits', h.id, { archived: false }); return toast('Habit restored'); }
       if (a === 'day') return dayModal(db, b.dataset.date, habits);
       if (a === 'copy') {
@@ -226,6 +349,10 @@ export default {
       }
       if (!h) return;
       const date = b.dataset.date || t;
+      if (h.type === 'routine') {
+        if (a === 'routine-step') await checkRoutineStep(db, h, date, b);
+        return;
+      }
       const s = habitStatus(h, date, idx, hidx);
       if (a === 'toggle') await toggle(db, h, date, s.done);
       if (a === 'inc') await setCount(db, h, date, (s.value || 0) + 1);
@@ -233,7 +360,12 @@ export default {
       if (a === 'drop') { const v = Number(b.dataset.value); await setCount(db, h, date, s.value === v ? v - 1 : v); }
     });
     const offKey = on(el, 'keydown', '.c-tile[data-act]', (e, b) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); b.click(); } });
-    return () => { off(); offKey(); };
+    // A page left open overnight should show the new day's checklist, not
+    // continue logging yesterday when the user returns to it.
+    const refreshDay = () => { if (today() !== t) ctx.refresh?.(); };
+    const dayTick = setInterval(refreshDay, 30_000);
+    window.addEventListener('focus', refreshDay);
+    return () => { off(); offKey(); clearInterval(dayTick); window.removeEventListener('focus', refreshDay); };
   },
 };
 

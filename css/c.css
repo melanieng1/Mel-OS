@@ -341,6 +341,36 @@ body.wp-open { overflow: hidden; }
 .c-hrow.c-tile:focus-visible { outline: 2px solid var(--peri); outline-offset: 2px; }
 .c-hrow.c-tile.done { background: linear-gradient(135deg, rgba(226,222,246,.75), rgba(216,226,243,.75) 45%, rgba(248,227,210,.7)); }
 .c-logcard .c-water { margin-top: 14px; }
+
+/* Editable routines count as a single habit; their steps sit inside the Today card. */
+.c-routines { display: grid; gap: 12px; margin-bottom: 14px; }
+.c-routine-grid, .c-routine-setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: 12px; align-items: start; }
+.c-routine-empty { margin-bottom: 20px; }
+.c-routine { display: flex; flex-direction: column; gap: 10px; padding: 14px; min-width: 0; border: 1px solid #fff; border-radius: 16px; background: rgba(255,255,255,.62); box-shadow: var(--shadow-raised); }
+.c-routine.complete { background: linear-gradient(135deg, rgba(226,222,246,.7), rgba(223,240,230,.65)); }
+.c-routine-head { display: flex; align-items: center; gap: 10px; }
+.c-routine-head .grow { min-width: 0; }
+.c-routine-head .c-hname { overflow-wrap: anywhere; }
+.c-routine-head .c-emoji { flex: none; }
+.c-routine-progress { height: 5px; border-radius: 5px; background: rgba(142,155,219,.17); overflow: hidden; }
+.c-routine-progress span { display: block; height: 100%; border-radius: inherit; background: #8E9BDB; transition: width .18s ease; }
+.c-routine-list { display: grid; gap: 1px; }
+.c-routine-step { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; text-align: left; padding: 6px 4px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer; line-height: 1.35; }
+.c-routine-step > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.c-routine-step:hover { background: rgba(142,155,219,.10); }
+.c-routine-step.on > span:last-child { color: var(--ink-2); text-decoration: line-through; text-decoration-color: rgba(75,77,93,.4); }
+.c-routine-step[disabled] { opacity: .66; cursor: default; }
+.c-routine-step:focus-visible, .c-routine-preset:focus-visible { outline: 2px solid var(--peri); outline-offset: 2px; }
+.c-routine-done { display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: #3e7655; }
+.c-routine-preset { display: flex; align-items: center; gap: 10px; text-align: left; width: 100%; color: var(--ink); background: rgba(255,255,255,.65); border: 1px solid #fff; border-radius: 14px; box-shadow: var(--shadow-raised); padding: 11px 12px; cursor: pointer; }
+.c-routine-preset:hover { background: #fff; }
+.c-routine-preset small { display: block; color: var(--muted); font-size: 11px; }
+.c-routine-preset b { display: block; font-weight: 600; }
+@media (max-width: 760px) {
+  .c-routine-grid, .c-routine-setup { grid-template-columns: 1fr; }
+  .c-routine-step { min-height: 40px; }
+}
+
 .c-tabs { margin-bottom: 16px; }
 .c-tabbody > .card + .card { margin-top: 20px; }
 /* Monthly: habits × months */

@@ -1,0 +1,26 @@
+name: Habit routine tests
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'js/pages/habits.js'
+      - 'js/pages/c-routine.js'
+      - 'js/pages/c-util.js'
+      - 'css/c.css'
+      - 'tests/habit-routines*'
+      - '.github/workflows/habit-routine-tests.yml'
+permissions:
+  contents: read
+jobs:
+  routines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/habit-routines.test.mjs
+      - run: npm install --no-save --no-package-lock playwright@1.62.1
+      - run: npx playwright install --with-deps chromium webkit
+      - run: node --test tests/habit-routines.browser.mjs
