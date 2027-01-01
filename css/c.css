@@ -450,7 +450,7 @@ body.wp-open { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .c-wr-stat { animation: none; } }
 
 /* Habits uses Home's widget controls with a compact, content-sized grid. */
-.pg-habits .c-widget-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.pg-habits .c-widget-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; grid-auto-rows: auto; }
 .pg-habits .c-widget-grid.is-editing { gap: 22px 16px; padding: 8px; }
 .pg-habits .c-widget-grid .hw-body > .card { min-height: 0; }
 .pg-habits .c-widget-grid .hw { container-type: inline-size; }

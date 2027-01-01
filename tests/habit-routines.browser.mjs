@@ -82,7 +82,7 @@ async function serve() {
 }
 
 for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {
-  test(`${name}: editable routine checklists and one aggregate habit`, { timeout: 45_000 }, async () => {
+  test(`${name}: editable routine checklists and one aggregate habit`, { timeout: 75_000 }, async () => {
     const site = await serve();
     let browser;
     try {
@@ -159,6 +159,11 @@ for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {
       const readWidget = todayGrid.locator('.hw[data-id="read"]');
       await page.getByRole('button', { name: 'Customize Today widgets' }).click();
       await todayGrid.locator('.hw-body[inert]').first().waitFor();
+      // Drag the last widget ahead of the first, like Home.
+      const targetWidget = todayGrid.locator('.hw[data-id="morning-existing"]');
+      await readWidget.locator('.hw-grip').dragTo(targetWidget, { targetPosition: { x: 12, y: 38 } });
+      await page.waitForFunction(() => document.querySelector('[data-widget-grid="today"] > .hw')?.dataset.id === 'read');
+      await page.waitForFunction(() => Object.values(window.testData.settings).some((s) => s.items[0]?.id === 'read'));
       await readWidget.getByRole('button', { name: 'Large', exact: true }).click();
       await todayGrid.locator('.hw[data-id="read"][data-size="L"]').waitFor();
       await todayGrid.locator('.hw[data-id="read"]').getByRole('button', { name: 'Hide Read' }).click();
@@ -198,8 +203,22 @@ for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {
 
       await page.setViewportSize({ width: 390, height: 844 });
       await todayGrid.locator('.hw[data-id="morning-existing"][data-size="M"]').waitFor();
+      // Phone edits and desktop edits are saved separately.
+      await page.getByRole('button', { name: 'Customize Today widgets' }).click();
+      await todayGrid.locator('.hw-body[inert]').first().waitFor();
+      await todayGrid.locator('.hw[data-id="morning-existing"]').getByRole('button', { name: 'Small', exact: true }).click();
+      await todayGrid.locator('.hw[data-id="morning-existing"][data-size="S"]').waitFor();
+      await page.locator('[data-act="w-reset"][data-surface="today"]').click();
+      await todayGrid.locator('.hw[data-id="morning-existing"][data-size="M"]').waitFor();
+      await page.locator('[data-act="w-done"][data-surface="today"]').click();
+      await todayGrid.locator('.hw-body:not([inert])').first().waitFor();
       const positions = await page.locator('[data-widget-grid="today"] .c-routine').evaluateAll((cards) => cards.map((c) => ({ x: c.getBoundingClientRect().x, y: c.getBoundingClientRect().y })));
       assert.ok(Math.abs(positions[0].x - positions[1].x) < 2 && positions[1].y > positions[0].y, 'routine cards stack on mobile');
+      const savedLayouts = await page.evaluate(() => window.testData.settings);
+      assert.ok(Object.keys(savedLayouts).some((k) => k.endsWith('_phone_today')));
+      assert.ok(Object.keys(savedLayouts).some((k) => k.endsWith('_desktop_today')));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await todayGrid.locator('.hw[data-id="morning-existing"][data-size="S"]').waitFor();
     } finally {
       await browser?.close();
       await site.close();
