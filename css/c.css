@@ -505,3 +505,13 @@ body.wp-open { overflow: hidden; }
   .c-widget-grid .hw-sizes { right: 3px; }
   .c-widget-header .c-widget-actions { width: 100%; justify-content: flex-end; }
 }
+
+/* Daily checklist navigation uses the same segmented controls as the year switcher. */
+.c-day-nav { display: inline-flex; flex: none; align-items: center; }
+.c-day-nav button { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; }
+.c-day-nav button:disabled { cursor: default; opacity: .45; }
+.c-day-nav button[data-act="habit-today"] { padding-inline: 12px; }
+@media (max-width: 760px) {
+  .c-day-nav { margin-left: auto; }
+  .c-log-head.c-widget-header .grow { flex: 1 1 130px; }
+}

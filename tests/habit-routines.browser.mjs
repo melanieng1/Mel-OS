@@ -37,6 +37,26 @@ const fixture = `<!doctype html><html>
     data.habit_logs = [];
     data.goals = [];
   }
+  if (new URLSearchParams(location.search).has('days')) {
+    const yesterday = iso(addDays(new Date(), -1));
+    const base = { year, archived: false, created_at: new Date().toISOString() };
+    data.habits = [
+      { ...base, id: 'read', name: 'Read', type: 'yesno', sort: 0 },
+      { ...base, id: 'routine', name: 'Morning routine', type: 'routine', sort: 1, routine_steps: [{id: 'new-step', label: 'Current step'}] },
+      { ...base, id: 'count', name: 'Stretch', type: 'count', target: 3, unit: 'sets', sort: 2 },
+      { ...base, id: 'water', name: 'Drink water', type: 'count', target: 8, unit: 'cups', sort: 3 },
+      { ...base, id: 'wake', name: 'Wake up', type: 'time', time_target: '07:00', compare: 'before', auto_source: 'health_wake', sort: 4 },
+      { ...base, id: 'prior-read', year: year - 1, name: 'Read last year', type: 'yesno', sort: 0, created_at: new Date(year - 1, 0, 1).toISOString() },
+    ];
+    data.habit_logs = [
+      { id: 'read-today', habit_id: 'read', date: today(), done: true, value: 1 },
+      { id: 'old-checklist', habit_id: 'routine', date: yesterday, done: false, value: 1,
+        routine_snapshot: [{id: 'old-1', label: 'Old first step', done: true}, {id: 'old-2', label: 'Old second step', done: false}] },
+      { id: 'water-today', habit_id: 'water', date: today(), done: false, value: 2 },
+    ];
+    data.health_daily = [{ id: 'health-yesterday', date: yesterday, wake_time: '06:45' }];
+    data.goals = [];
+  }
   location.hash = '#/habits';
   let cleanup, timer, query = new URLSearchParams();
   async function paint() {
@@ -295,6 +315,110 @@ for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await grid.locator('.hw[data-id="large-routine"][data-size="L"]').waitFor();
       await verifyPacked('restored desktop layout');
+    } finally {
+      await browser?.close();
+      await site.close();
+    }
+  });
+}
+
+for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  test(`${name}: previous and next day checklists keep all habit types and years separate`, { timeout: 75_000 }, async () => {
+    const site = await serve();
+    let browser;
+    try {
+      browser = await engine.launch({ headless: true });
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, timezoneId: 'America/Toronto' });
+      // Fixed local date tests the January boundary on every CI run.
+      await page.clock.install({ time: new Date('2027-01-02T17:00:00Z') });
+      await page.goto(site.url + '?days=1');
+      const at = (date) => page.locator(`[data-habit-day="${date}"]`);
+      const grid = page.locator('[data-widget-grid="today"]');
+      const widget = (id) => grid.locator(`.hw[data-id="${id}"]`);
+      const prev = page.getByRole('button', { name: 'Previous day', exact: true });
+      const next = page.getByRole('button', { name: 'Next day', exact: true });
+      const jump = page.getByRole('button', { name: 'Go to today', exact: true });
+      await at('2027-01-02').waitFor();
+      assert.equal(await next.isDisabled(), true);
+      assert.equal(await jump.isDisabled(), true);
+      await widget('read').locator('.c-tile.done').waitFor();
+      await widget('routine').getByRole('checkbox', { name: 'Current step' }).waitFor();
+      await prev.click();
+      await at('2027-01-01').waitFor();
+      assert.match(await page.locator('.c-log-head').innerText(), /Yesterday/);
+      assert.equal(await next.isEnabled(), true);
+      assert.equal(await widget('read').locator('.c-tile.done').count(), 0);
+      assert.equal(await widget('water').locator('.c-drop.on').count(), 0);
+      assert.equal(await widget('wake').locator('.c-tile.done').count(), 1, 'Health auto-fill uses selected day');
+      assert.equal(await widget('routine').getByRole('checkbox', { name: 'Old first step' }).getAttribute('aria-checked'), 'true');
+
+      await widget('read').locator('.c-tile').click();
+      await widget('read').locator('.c-tile.done').waitFor();
+      await widget('routine').getByRole('checkbox', { name: 'Old second step' }).click();
+      await widget('routine').locator('[data-routine-done="true"]').waitFor();
+      await widget('count').getByRole('button', { name: 'More' }).click();
+      await page.waitForFunction(() => document.querySelector('[data-widget-grid="today"] .hw[data-id="count"] .c-hrow .num')?.textContent === '1');
+      await widget('water').locator('[data-value="3"]').click();
+      await page.waitForFunction(() => document.querySelectorAll('[data-widget-grid="today"] .hw[data-id="water"] .c-drop.on').length === 3);
+      assert.equal(await at('2027-01-01').count(), 1, 'writes keep the selected date');
+      const backLogs = await page.evaluate(() => window.testData.habit_logs.filter((l) => l.date === '2027-01-01'));
+      assert.equal(backLogs.find((l) => l.habit_id === 'read').done, true);
+      assert.equal(backLogs.find((l) => l.habit_id === 'routine').done, true);
+      assert.equal(backLogs.find((l) => l.habit_id === 'count').value, 1);
+      assert.equal(backLogs.find((l) => l.habit_id === 'water').value, 3);
+      assert.equal(await page.evaluate(() => window.testData.habit_logs.find((l) => l.id === 'water-today').value), 2);
+
+      // Selecting a stats tab and changing the widget layout must keep the date.
+      await page.locator('[data-act="tab"][data-value="year"]').click();
+      await page.locator('[data-widget-grid="yearly"]').waitFor();
+      assert.equal(await at('2027-01-01').count(), 1);
+      await page.getByRole('button', { name: 'Customize Today widgets' }).click();
+      await grid.locator('.hw-body[inert]').first().waitFor();
+      await widget('read').getByRole('button', { name: 'Medium', exact: true }).click();
+      await widget('read').locator('.hw-body[inert]').waitFor();
+      await grid.locator('.hw[data-id="read"][data-size="M"]').waitFor();
+      await page.locator('[data-act="w-done"][data-surface="today"]').click();
+      await grid.locator('.hw-body:not([inert])').first().waitFor();
+
+      // Forward shows today's own values and cannot go into the future.
+      await next.click();
+      await at('2027-01-02').waitFor();
+      assert.equal(await next.isDisabled(), true);
+      assert.equal(await widget('water').locator('.c-drop.on').count(), 2);
+      assert.equal(await widget('count').locator('.c-hrow .num').textContent(), '0');
+      await widget('routine').getByRole('checkbox', { name: 'Current step' }).waitFor();
+      assert.equal(await widget('routine').getByRole('checkbox', { name: 'Current step' }).getAttribute('aria-checked'), 'false');
+      assert.equal(await grid.locator('.hw[data-id="read"][data-size="M"]').count(), 1, 'same layout across dates');
+
+      await prev.click();
+      await at('2027-01-01').waitFor();
+      await prev.click();
+      await at('2026-12-31').waitFor();
+      assert.equal(await widget('read').count(), 0, 'current year habits are not shown in prior year');
+      await widget('prior-read').locator('.c-tile').click();
+      await widget('prior-read').locator('.c-tile.done').waitFor();
+      assert.equal(await page.evaluate(() => window.testData.habit_logs.some((l) => l.habit_id === 'prior-read' && l.date === '2026-12-31' && l.done)), true);
+      await next.click();
+      await at('2027-01-01').waitFor();
+      await widget('routine').locator('[data-routine-done="true"]').waitFor();
+
+      // Empty older years retain arrows and a quick return to today.
+      await page.getByRole('button', { name: 'Previous year' }).click();
+      await at('2026-12-31').waitFor();
+      await page.getByRole('button', { name: 'Previous year' }).click();
+      await at('2025-12-31').waitFor();
+      assert.equal(await at('2025-12-31').getByText('No active habits for 2025.').count(), 1);
+      await jump.click();
+      await at('2027-01-02').waitFor();
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await grid.locator('.hw[data-id="read"][data-size="M"]').waitFor();
+      await prev.click();
+      await at('2027-01-01').waitFor();
+      assert.equal(await next.isEnabled(), true);
+      await jump.click();
+      await at('2027-01-02').waitFor();
+      assert.equal(await next.isDisabled(), true);
     } finally {
       await browser?.close();
       await site.close();

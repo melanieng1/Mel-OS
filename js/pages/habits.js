@@ -3,7 +3,7 @@ import Sortable from '../../vendor/sortable.esm.js';
 import { HABIT_SIZES, habitLayoutKey, defaultHabitSize, cleanHabitLayout, packHabitGrid } from './c-habit-layout.js';
 import { html, render, on, pageHead, card, seg, modal, field, input, textarea, select, toast, today, addDays, iso, fmtDate, raw, lucide, icon } from '../ui.js';
 import { habitIcon, habitIconName, HABIT_ICONS, iconPicker, goalIcon } from './a-lib.js';
-import { indexLogs, healthIndex, habitStatus, habitYear, yearHeat, heatLegend, yearSwitch, fmtClock, pct } from './c-util.js';
+import { indexLogs, healthIndex, habitStatus, habitYear, habitDay, shiftHabitDay, yearHeat, heatLegend, yearSwitch, fmtClock, pct } from './c-util.js';
 import { ROUTINE_PRESETS, routineSteps, editRoutineSteps, toggleRoutineStep, reconcileRoutineToday, presetMatch } from './c-routine.js';
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -132,6 +132,7 @@ function widgetGallery(habits, layout, onAdd) {
 }
 
 async function setLog(db, h, date, patch) {
+  if (date > today() || Number(date.slice(0, 4)) !== Number(h.year)) return false;
   const ex = await db.find('habit_logs', { habit_id: h.id, date });
   return ex ? db.update('habit_logs', ex.id, patch) : db.insert('habit_logs', { habit_id: h.id, date, ...patch });
 }
@@ -161,6 +162,7 @@ function routineCard(h, s, date, editable = false) {
 
 const pendingRoutineWrites = new Set();
 async function checkRoutineStep(db, h, date, button) {
+  if (date > today() || Number(date.slice(0, 4)) !== Number(h.year)) return false;
   const key = h.id + '|' + date;
   if (pendingRoutineWrites.has(key)) return false;
   pendingRoutineWrites.add(key);
@@ -368,6 +370,7 @@ export default {
     const idx = indexLogs(logs); const hidx = healthIndex(health);
     const stats = new Map(habits.map((h) => [h.id, habitYear(h, year, idx, hidx)]));
     const t = today(); const isCur = year === cy;
+    const date = habitDay(year, ctx.query.get('date'), t);
 
     // overall level per day = share of active habits done
     const overall = (d) => {
@@ -385,9 +388,9 @@ export default {
     }
 
     const prevHabits = allHabits.filter((h) => h.year === year - 1 && !h.archived);
-    const todayStatus = habits.map((h) => [h, habitStatus(h, t, idx, hidx)]);
+    const dayStatus = date ? habits.map((h) => [h, habitStatus(h, date, idx, hidx)]) : [];
     const water = habits.find((h) => h.type === 'count' && /water/i.test(h.name)) || habits.find((h) => h.type === 'count' && /cup|glass/i.test(h.unit || ''));
-    const doneToday = todayStatus.filter(([, s]) => s.done).length;
+    const doneDay = dayStatus.filter(([, s]) => s.done).length;
 
     const allForYear = allHabits.filter((h) => h.year === year);
     const dev = PHONE.matches ? 'phone' : 'desktop';
@@ -396,36 +399,46 @@ export default {
     const layouts = Object.fromEntries(await Promise.all(surfaces.map(async (surface) => [
       surface, cleanHabitLayout(await db.setting(keys[surface], null).catch(() => null), habits, dev, surface, water?.id),
     ])));
-    const statusById = new Map(todayStatus.map(([h, s]) => [h.id, s]));
-    const todayBody = (h) => {
+    const statusById = new Map(dayStatus.map(([h, s]) => [h.id, s]));
+    const dailyBody = (h) => {
       const s = statusById.get(h.id);
-      if (h.type === 'routine') return routineCard(h, s, t, true);
-      if (h === water) return waterTracker(h, s, t);
-      return html`<div class="c-quick-widget">${habitActions(h)}${habitRow(h, s, t, stats.get(h.id).current, true)}</div>`;
+      if (h.type === 'routine') return routineCard(h, s, date, true);
+      if (h === water) return waterTracker(h, s, date);
+      return html`<div class="c-quick-widget">${habitActions(h)}${habitRow(h, s, date, stats.get(h.id).current, true)}</div>`;
     };
-    const setup = isCur ? routineSetup(allForYear) : '';
+    const setup = date === t ? routineSetup(allForYear) : '';
     const right = html`${yearSwitch(year)}<button class="btn btn-ghost" data-act="manage">${lucide('list', 14)} Manage habits</button><button class="btn" data-act="new-routine">${icon.plus(14)} New routine</button><button class="btn btn-primary" data-act="new">${icon.plus(14)} New habit</button>`;
-    const sub = habits.length ? `${habits.length} habits in ${year}${isCur ? ` · ${doneToday} of ${habits.length} done today` : ''}` : `No habits in ${year} yet`;
+    const sub = habits.length ? `${habits.length} habits in ${year}${date === t ? ` · ${doneDay} of ${habits.length} done today` : ''}` : `No habits in ${year} yet`;
+    // The day navigator stays available when a year has no habits, including a
+    // New Year boundary. Daily and yearly widget layouts keep their existing keys.
+    const dayTitle = date === t ? 'Today' : date === shiftHabitDay(t, -1, t) ? 'Yesterday' : 'Daily checklist';
+    if ((!date && editingSurface === 'today') || !habits.length || (editingSurface === 'yearly' && ctx.query.get('tab') !== 'year')) editingSurface = null;
+    const logCard = date ? html`<section class="card c-logcard" data-habit-day="${date}">
+      <div class="c-log-head c-widget-header">
+        <div class="c-ring" style="--p:${habits.length ? doneDay / habits.length : 0}" aria-label="${doneDay} of ${habits.length} habits done"><span>${doneDay}<small>/${habits.length}</small></span></div>
+        <div class="grow" aria-live="polite"><h3 class="card-title">${dayTitle}</h3><div class="small ink2">${fmtDate(date, { weekday: 'long', month: 'long', day: 'numeric', ...(isCur ? {} : { year: 'numeric' }) })}${habits.length ? ` · ${doneDay === habits.length ? 'every habit done. Lovely.' : `${habits.length - doneDay} to go`}` : ''}</div></div>
+        <div class="c-day-nav seg" role="group" aria-label="Checklist date">
+          <button type="button" data-act="habit-prev-day" aria-label="Previous day" title="Previous day">${icon.back(16)}</button>
+          <button type="button" data-act="habit-today" aria-label="Go to today" ${date === t ? raw('disabled') : ''}>Today</button>
+          <button type="button" data-act="habit-next-day" aria-label="Next day" title="Next day" ${date === t ? raw('disabled') : ''}>${icon.chevron(16)}</button>
+        </div>
+        ${habits.length ? widgetControls('today', editingSurface === 'today') : ''}
+      </div>
+      ${habits.length ? widgetGrid('today', layouts.today, habits, editingSurface === 'today', dev, dailyBody) : html`<div class="empty">No active habits for ${year}.</div>`}
+      ${setup}
+    </section>` : '';
 
     if (!habits.length) {
       editingSurface = null;
       render(el, html`<div class="pg-habits">${pageHead('Habits', sub, right)}
-        ${setup ? card({ title: 'Daily routines', cls: 'c-routine-empty', body: setup }) : ''}
+        ${logCard}
         ${card({ body: html`<div class="empty">Habits live per year so each year starts fresh.<br>
           ${prevHabits.length ? html`<button class="btn btn-primary mt-12" data-act="copy">Copy ${prevHabits.length} habits from ${year - 1}</button>` : html`<button class="btn btn-primary mt-12" data-act="new">Add your first habit</button>`}</div>` })}
         ${archived.length ? archivedCard(archived) : ''}</div>`);
     } else {
       const tab = ['week', 'month', 'year'].includes(ctx.query.get('tab')) && (isCur || ctx.query.get('tab') !== 'week') ? ctx.query.get('tab') : isCur ? 'week' : 'month';
-      if ((editingSurface === 'yearly' && tab !== 'year') || (editingSurface === 'today' && !isCur)) editingSurface = null;
+      if (editingSurface === 'yearly' && tab !== 'year') editingSurface = null;
       const mSel = Math.max(0, Math.min(11, ctx.query.has('m') ? Number(ctx.query.get('m')) : isCur ? new Date().getMonth() : 11));
-      // Logging first: every habit is one big tap target for today.
-      const logCard = isCur ? html`<section class="card c-logcard">
-        <div class="c-log-head c-widget-header"><div class="c-ring" style="--p:${habits.length ? doneToday / habits.length : 0}"><span>${doneToday}<small>/${habits.length}</small></span></div>
-          <div class="grow"><h3 class="card-title">Today</h3><div class="small ink2">${fmtDate(t, { weekday: 'long', month: 'long', day: 'numeric' })} · ${doneToday === habits.length ? 'every habit done. Lovely.' : `${habits.length - doneToday} to go`}</div></div>
-          ${widgetControls('today', editingSurface === 'today')}</div>
-        ${widgetGrid('today', layouts.today, habits, editingSurface === 'today', dev, todayBody)}
-        ${setup}
-      </section>` : '';
       const overview = card({
         title: `${year} overview`, meta: 'Darker = more habits done that day',
         body: html`<div class="c-scroll">${yearHeat(year, overall, { label: (d) => `${shortD(d)} · tap for details` })}</div>
@@ -514,10 +527,26 @@ export default {
         });
         return;
       }
+      if (a === 'habit-prev-day' || a === 'habit-next-day' || a === 'habit-today') {
+        if (!date || b.disabled) return;
+        const now = today();
+        const next = a === 'habit-today' ? now : shiftHabitDay(date, a === 'habit-prev-day' ? -1 : 1, now);
+        if (next === date) return;
+        const q = new URLSearchParams(ctx.query);
+        if (next === now) { q.delete('date'); q.delete('year'); }
+        else { q.set('date', next); q.set('year', next.slice(0, 4)); }
+        if (Number(next.slice(0, 4)) !== year) {
+          q.delete('m');
+          editingSurface = null;
+        }
+        // Prevent double navigation while the new view is loading.
+        b.closest('.c-day-nav').querySelectorAll('button').forEach((btn) => { btn.disabled = true; });
+        return ctx.navigate(`habits${q.size ? '?' + q.toString() : ''}`);
+      }
       if (a === 'year' || a === 'tab') editingSurface = null;
       if (a === 'year') return ctx.navigate(`habits?year=${b.dataset.value}${ctx.query.get('tab') ? `&tab=${ctx.query.get('tab')}` : ''}`);
-      if (a === 'tab') return ctx.navigate(`habits?year=${year}&tab=${b.dataset.value}`);
-      if (a === 'month') return ctx.navigate(`habits?year=${year}&tab=month&m=${b.dataset.value}`);
+      if (a === 'tab') return ctx.navigate(`habits?year=${year}&tab=${b.dataset.value}${date && date !== t ? '&date=' + date : ''}`);
+      if (a === 'month') return ctx.navigate(`habits?year=${year}&tab=month&m=${b.dataset.value}${date && date !== t ? '&date=' + date : ''}`);
       if (a === 'new') return habitModal(db, null, year);
       if (a === 'new-routine') return routineModal(db, null, year);
       if (a === 'routine-preset') {
@@ -528,22 +557,27 @@ export default {
       }
       if (a === 'edit' && h) return h.type === 'routine' ? routineModal(db, h, year) : habitModal(db, h, year);
       if (a === 'restore' && h) { await db.update('habits', h.id, { archived: false }); return toast('Habit restored'); }
-      if (a === 'day') return dayModal(db, b.dataset.date, habits);
+      if (a === 'day') {
+        const day = b.dataset.date;
+        if (!day || day > today()) return;
+        return dayModal(db, day, allHabits.filter((h) => h.year === Number(day.slice(0, 4)) && !h.archived));
+      }
       if (a === 'copy') {
         await db.insert('habits', prevHabits.map(({ id, created_at, updated_at, user_id, ...r }) => ({ ...r, year })));
         return toast(`Copied ${prevHabits.length} habits into ${year}`);
       }
       if (!h) return;
-      const date = b.dataset.date || t;
+      const logDate = b.dataset.date;
+      if (!logDate || logDate > today() || Number(logDate.slice(0, 4)) !== Number(h.year)) return;
       if (h.type === 'routine') {
-        if (a === 'routine-step') await checkRoutineStep(db, h, date, b);
+        if (a === 'routine-step') await checkRoutineStep(db, h, logDate, b);
         return;
       }
-      const s = habitStatus(h, date, idx, hidx);
-      if (a === 'toggle') await toggle(db, h, date, s.done);
-      if (a === 'inc') await setCount(db, h, date, (s.value || 0) + 1);
-      if (a === 'dec') await setCount(db, h, date, (s.value || 0) - 1);
-      if (a === 'drop') { const v = Number(b.dataset.value); await setCount(db, h, date, s.value === v ? v - 1 : v); }
+      const s = habitStatus(h, logDate, idx, hidx);
+      if (a === 'toggle') await toggle(db, h, logDate, s.done);
+      if (a === 'inc') await setCount(db, h, logDate, (s.value || 0) + 1);
+      if (a === 'dec') await setCount(db, h, logDate, (s.value || 0) - 1);
+      if (a === 'drop') { const v = Number(b.dataset.value); await setCount(db, h, logDate, s.value === v ? v - 1 : v); }
     });
     const offKey = on(el, 'keydown', '.c-tile[data-act]', (e, b) => { if (e.target === b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); b.click(); } });
     // A page left open overnight should show the new day's checklist, not
