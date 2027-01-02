@@ -1,5 +1,5 @@
 // Shared helpers for builder C pages (Habits, Health, Expenses, Wrapped).
-import { html, raw, iso, addDays, today, pad, MONTHS, lucide } from '../ui.js';
+import { html, raw, iso, addDays, today, parseDate, pad, MONTHS, lucide } from '../ui.js';
 import { routineStatus } from './c-routine.js';
 
 /* ---------- time + number formatting ---------- */
@@ -33,6 +33,22 @@ export const yearSwitch = (y, act = 'year') => html`<div class="seg c-yr">
   <button data-act="${act}" data-value="${y + 1}" aria-label="Next year">›</button></div>`;
 
 /* ---------- habits ---------- */
+/** Keep the daily checklist inside the selected year and never select the future. */
+export function habitDay(year, requested, now = today()) {
+  const currentYear = Number(now.slice(0, 4));
+  if (year > currentYear) return null;
+  const fallback = year === currentYear ? now : `${year}-12-31`;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(requested || '') || Number(requested.slice(0, 4)) !== year ||
+      iso(parseDate(requested)) !== requested) return fallback;
+  return requested > now ? now : requested;
+}
+
+/** Calendar-day arithmetic uses local dates, so DST and year boundaries work. */
+export function shiftHabitDay(date, amount, now = today()) {
+  const next = iso(addDays(parseDate(date), amount));
+  return next > now ? now : next;
+}
+
 /** Index logs by habit+date (fast lookups for thousands of rows) and remember first log date per habit. */
 export function indexLogs(logs) {
   const map = new Map(); const first = new Map();

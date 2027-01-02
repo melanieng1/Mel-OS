@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { habitDay, shiftHabitDay } from '../js/pages/c-util.js';
 import { cleanHabitLayout, habitLayoutKey, habitRowSpan } from '../js/pages/c-habit-layout.js';
 
 const habits = [{ id: 'read', type: 'yesno' }, { id: 'morning', type: 'routine' }, { id: 'water', type: 'count' }];
@@ -49,4 +50,22 @@ test('local deletion removes only the specified habit, logs and goal links', asy
   assert.deepEqual(changes, ['habit_logs', 'goals', 'habits']);
   await assert.rejects(db.deleteHabit('missing'), /Habit not found/);
   await db.resetLocal();
+});
+
+test('daily checklist date defaults, date validation and future limits', () => {
+  const now = '2027-01-02';
+  assert.equal(habitDay(2027, null, now), now);
+  assert.equal(habitDay(2027, '2027-01-01', now), '2027-01-01');
+  assert.equal(habitDay(2027, '2027-01-03', now), now);
+  assert.equal(habitDay(2026, '2027-01-01', now), '2026-12-31');
+  assert.equal(habitDay(2026, '2026-02-30', now), '2026-12-31');
+  assert.equal(habitDay(2026, '2026-02-28', now), '2026-02-28');
+  assert.equal(habitDay(2028, null, now), null);
+});
+
+test('daily arrows cross years, month boundaries and leap days without going past today', () => {
+  assert.equal(shiftHabitDay('2027-01-01', -1, '2027-01-02'), '2026-12-31');
+  assert.equal(shiftHabitDay('2026-12-31', 1, '2027-01-02'), '2027-01-01');
+  assert.equal(shiftHabitDay('2027-01-02', 1, '2027-01-02'), '2027-01-02');
+  assert.equal(shiftHabitDay('2024-03-01', -1, '2027-01-02'), '2024-02-29');
 });
